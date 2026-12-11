@@ -41,6 +41,7 @@ function LoginForm({ opts, close }: { opts: LoginOptions; close(v?: 'success'): 
   const st = state.value;
   const canWebLogin = hasCap('web-login') && typeof ctx.app.auth.webLogin === 'function';
   const [qrState, setQrState] = useState<'loading' | 'ready' | 'expired' | 'verifying' | 'error'>('loading');
+  const [qrSeq, setQrSeq] = useState(0);
   const [qrImg, setQrImg] = useState<string>('');
   const [qrErr, setQrErr] = useState<string>('');
   const [webBusy, setWebBusy] = useState(false);
@@ -49,6 +50,7 @@ function LoginForm({ opts, close }: { opts: LoginOptions; close(v?: 'success'): 
   const finishedRef = useRef(false);
 
   const step: LoginStep = st.login;
+  const isVerifying = qrState === 'verifying' || (qrState === 'ready' && step.step === 'verifying');
 
   function complete(username?: string) {
     if (finishedRef.current) return;
@@ -74,6 +76,7 @@ function LoginForm({ opts, close }: { opts: LoginOptions; close(v?: 'success'): 
       shortIdRef.current = res.shortId;
       setQrImg(res.imageData);
       setQrState('ready');
+      setQrSeq(n => n + 1);
     } catch (e) {
       if (!aliveRef.current) return;
       setQrState('error');
@@ -90,39 +93,46 @@ function LoginForm({ opts, close }: { opts: LoginOptions; close(v?: 'success'): 
   }, []);
 
   useEffect(() => {
-    if (qrState !== 'ready' || !shortIdRef.current || typeof ctx.app.auth.qrPoll !== 'function') return;
+    const activeShortId = shortIdRef.current;
+    if (qrState !== 'ready' || !activeShortId || typeof ctx.app.auth.qrPoll !== 'function') return;
     let cancelled = false;
-    const timer = setInterval(async () => {
-      if (cancelled || !aliveRef.current || !shortIdRef.current) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const pollOnce = async () => {
+      if (cancelled || !aliveRef.current || shortIdRef.current !== activeShortId) return;
       try {
-        const res = await ctx.app.auth.qrPoll!(shortIdRef.current);
-        if (cancelled || !aliveRef.current) return;
-        if (res === 'pending') return;
-        if (res === 'expired') {
-          setQrState('expired');
-          clearInterval(timer);
+        const res = await ctx.app.auth.qrPoll!(activeShortId);
+        if (cancelled || !aliveRef.current || shortIdRef.current !== activeShortId) return;
+        if (res === 'pending') {
+          timer = setTimeout(() => { void pollOnce(); }, 2000);
           return;
         }
-        clearInterval(timer);
+        if (res === 'expired') {
+          setQrState('expired');
+          return;
+        }
         if (res.step === 'success') {
           complete(res.username);
         } else if (res.step === 'error') {
           setQrState('error');
           setQrErr(res.error.message);
+        } else if (res.step === 'idle' && !finishedRef.current) {
+          setQrState('expired');
         }
       } catch (e) {
-        if (!cancelled && aliveRef.current) {
-          clearInterval(timer);
+        if (!cancelled && aliveRef.current && shortIdRef.current === activeShortId) {
           setQrState('error');
           setQrErr(classify(e).text);
         }
       }
-    }, 1500);
+    };
+
+    timer = setTimeout(() => { void pollOnce(); }, 1500);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
-  }, [qrState]);
+  }, [qrState, qrSeq]);
 
   async function startWebLogin() {
     if (!ctx.app.auth.webLogin || webBusy) return;
@@ -149,8 +159,8 @@ function LoginForm({ opts, close }: { opts: LoginOptions; close(v?: 'success'): 
           请重新扫码或通过网页验证刷新教务会话。
         </Banner>
       )}
-      {step.step === 'error' && qrState === 'error' && (
-        <Banner kind="error" title="登录未成功">{qrErr || step.error.message}</Banner>
+      {qrState === 'error' && (
+        <Banner kind="error" title="登录未成功">{qrErr || (step.step === 'error' ? step.error.message : '请重新获取二维码或使用网页登录')}</Banner>
       )}
 
       <div class="imnu-qr-box">
@@ -160,7 +170,14 @@ function LoginForm({ opts, close }: { opts: LoginOptions; close(v?: 'success'): 
             <span class="t-footnote ink2">正在加载微信登录二维码…</span>
           </div>
         )}
-        {qrState === 'ready' && qrImg && (
+        {isVerifying && (
+          <div class="imnu-qr-placeholder">
+            <Spinner size={24} />
+            <p class="t-callout">扫码成功，正在登录教务系统…</p>
+            <span class="t-footnote ink2">正在建立加密会话并验证学号信息</span>
+          </div>
+        )}
+        {qrState === 'ready' && !isVerifying && qrImg && (
           <>
             <img class="imnu-qr-img" src={qrImg} alt="内蒙古师范大学统一身份认证微信登录二维码" />
             <p class="t-callout">请使用<strong>微信 / 企业微信</strong>扫一扫登录</p>
@@ -189,7 +206,7 @@ function LoginForm({ opts, close }: { opts: LoginOptions; close(v?: 'success'): 
         )}
         <div class="actions">
           <Button onClick={() => close()}>取消</Button>
-          {qrState === 'ready' && (
+          {qrState === 'ready' && !isVerifying && (
             <Button variant="plain" icon="sync" onClick={() => void loadQr()}>刷新二维码</Button>
           )}
         </div>

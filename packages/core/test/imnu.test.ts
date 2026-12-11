@@ -10,6 +10,8 @@ import {
 } from '../src/jwxt/imnu.ts';
 import { classifyImnuCometPoll } from '../src/auth/flow.ts';
 import { createGradeRules, makeGrades } from '../src/grades/index.ts';
+import { createSuperJLU } from '../src/app.ts';
+import type { HostBridge, HttpRequest, HttpResponse } from '../src/host.ts';
 
 describe('IMNU jwxt adapter', () => {
   it('parses hidden xhid, xqdm, and studentName from schedule HTML', () => {
@@ -130,5 +132,223 @@ describe('IMNU jwxt adapter', () => {
     assert.equal(exams[0]!.end, '2026-12-28T16:00:00');
     assert.equal(exams[0]!.seat, '18');
     assert.equal(exams[0]!.status, 'upcoming');
+  });
+
+  it('commits session end-to-end via createSuperJLU for concurrent qrPoll, webLogin, and sync.all', async () => {
+    const kv = new Map<string, { value: unknown; rev: number }>();
+    const prefs = new Map<string, unknown>();
+    let cometCalls = 0;
+    let casPostCalls = 0;
+    let qrConfirmed = false;
+
+    const jsonReply = (url: string, data: unknown, setCookies: string[] = []): HttpResponse => ({
+      status: 200,
+      headers: [
+        ['content-type', 'application/json; charset=utf-8'],
+        ...setCookies.map((c): [string, string] => ['set-cookie', c]),
+      ],
+      body: Buffer.from(JSON.stringify(data), 'utf8').toString('base64'),
+      url,
+    });
+
+    const host: HostBridge = {
+      async info() {
+        return {
+          platform: 'macos',
+          osVersion: '15.0',
+          appVersion: '1.0.0',
+          build: '1',
+          locale: 'zh-CN',
+          colorScheme: 'light',
+          reduceMotion: false,
+          safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+          capabilities: ['store-cas', 'web-login', 'menu-bar'],
+          debug: false,
+        };
+      },
+      http: {
+        async request(req: HttpRequest): Promise<HttpResponse> {
+          if (req.url === 'https://jwxt.imnu.edu.cn/') {
+            return {
+              status: 302,
+              headers: [
+                ['location', 'https://auth.imnu.edu.cn/auth/cas/login?service=https%3A%2F%2Fjwxt.imnu.edu.cn%2Fadmin%2Fcaslogin'],
+                ['set-cookie', 'uid=init-uid; Path=/; HttpOnly'],
+              ],
+              body: '',
+              url: req.url,
+            };
+          }
+          if (req.method === 'GET' && req.url.startsWith('https://auth.imnu.edu.cn/auth/cas/login')) {
+            return {
+              status: 200,
+              headers: [
+                ['content-type', 'text/html; charset=utf-8'],
+                ['set-cookie', 'SID=sid-123; Path=/; HttpOnly'],
+              ],
+              body: Buffer.from('<html>统一身份认证中心</html>', 'utf8').toString('base64'),
+              url: req.url,
+            };
+          }
+          if (req.url.includes('/auth/base/get_url_qrcode')) {
+            return jsonReply(req.url, {
+              code: 1,
+              data: { image_data: 'data:image/png;base64,iVBORw0KGgo=', short_id: 'short-abc' },
+            });
+          }
+          if (req.url.includes('/auth/base/check_comet_login')) {
+            cometCalls++;
+            if (!qrConfirmed) {
+              return jsonReply(req.url, { code: 0, data: false, message: '操作失败', error: 'logic error' });
+            }
+            await new Promise(r => setTimeout(r, 25));
+            return jsonReply(req.url, { code: 1, data: true, message: '操作成功' });
+          }
+          if (req.method === 'POST' && req.url.startsWith('https://auth.imnu.edu.cn/auth/cas/login')) {
+            casPostCalls++;
+            const formStr = Buffer.from(req.body ?? '', 'base64').toString('utf8');
+            assert.match(formStr, /fingerprint=[0-9a-f]{32}/);
+            return {
+              status: 302,
+              headers: [['location', 'https://jwxt.imnu.edu.cn/admin/caslogin?ticket=ST-12345']],
+              body: '',
+              url: req.url,
+            };
+          }
+          if (req.url.startsWith('https://jwxt.imnu.edu.cn/admin/caslogin?ticket=ST-12345')) {
+            return {
+              status: 302,
+              headers: [
+                ['location', 'https://jwxt.imnu.edu.cn/admin/?loginType=1'],
+                ['set-cookie', 'jw_uf=uf-ok; Domain=.imnu.edu.cn; Path=/; HttpOnly'],
+                ['set-cookie', 'JSESSIONID=jsess-ok; Path=/admin; HttpOnly'],
+              ],
+              body: '',
+              url: req.url,
+            };
+          }
+          if (req.url === 'https://jwxt.imnu.edu.cn/admin/?loginType=1') {
+            return {
+              status: 200,
+              headers: [['content-type', 'text/html; charset=utf-8']],
+              body: Buffer.from('<html>教务主页</html>', 'utf8').toString('base64'),
+              url: req.url,
+            };
+          }
+          if (req.url.includes('/admin/api/jcsj/xnxq/getCurrentXnxq')) {
+            const cookieHeader = req.headers.find(([k]) => k.toLowerCase() === 'cookie')?.[1] ?? '';
+            if (!cookieHeader.includes('jw_uf=uf-ok')) {
+              return jsonReply(req.url, { ret: -1 });
+            }
+            return jsonReply(req.url, { ret: 0, data: { xnxqh: '2026-2027-1', currentUserName: '20231105999' } });
+          }
+          if (req.url.includes('/admin/api/getZclistByXnxq')) {
+            return jsonReply(req.url, {
+              ret: 0,
+              data: {
+                zclist: [{ zc: '1', minrq: '2026-08-31 00:00:00' }],
+                jcsjszList: [{ jc: '1', kssj: '08:20', jssj: '09:10' }],
+              },
+            });
+          }
+          if (req.url.includes('/admin/xsd/pkgl/xskb/queryKbForXsd')) {
+            return {
+              status: 200,
+              headers: [['content-type', 'text/html; charset=utf-8']],
+              body: Buffer.from('<div>2026-2027学年第1学期测试同学的课表</div><input id="xhid" value="X1"><input id="xqdm" value="2">', 'utf8').toString('base64'),
+              url: req.url,
+            };
+          }
+          if (req.url.includes('/admin/xsd/pkgl/xskb/sdpkkbList')) {
+            return jsonReply(req.url, { ret: 0, data: [] });
+          }
+          if (req.url.includes('/admin/xsd/xsdcjcx/xsdQueryXscjList')) {
+            return jsonReply(req.url, { ret: 0, totalPages: 1, results: [] });
+          }
+          if (req.url.includes('/admin/xsd/kwglXsdKscx/ajaxXsksList')) {
+            return jsonReply(req.url, { ret: 0, results: [] });
+          }
+          throw new Error('Unexpected URL in test: ' + req.url);
+        },
+      },
+      store: {
+        async get(name) { return kv.get(name)?.value ?? null; },
+        async set(name, value) { kv.set(name, { value, rev: (kv.get(name)?.rev ?? 0) + 1 }); },
+        async delete(name) { kv.delete(name); },
+        async list() { return [...kv.keys()]; },
+        async getVersioned(name) { return kv.get(name) ?? { value: null, rev: 0 }; },
+        async compareAndSet(name, expectedRev, value) {
+          const cur = kv.get(name)?.rev ?? 0;
+          if (cur !== expectedRev) return null;
+          const next = cur + 1;
+          kv.set(name, { value, rev: next });
+          return next;
+        },
+        async clearAll() { kv.clear(); },
+      },
+      prefs: {
+        async get(name) { return prefs.get(name) ?? null; },
+        async set(name, value) { prefs.set(name, value); },
+      },
+      image: { async decodeGray() { return { width: 1, height: 1, pixels: '' }; } },
+      open: { async url() {} },
+      file: { async save() { return 'saved'; } },
+      clipboard: { async write() {}, async clear() {} },
+      notify: { async permission() { return 'granted'; }, async schedule() {}, async show() {} },
+      widget: { async publish() {} },
+      ui: { async setChrome() {}, async ready() {} },
+      auth: {
+        async webLogin() {
+          return {
+            finalUrl: 'https://jwxt.imnu.edu.cn/admin/',
+            cookies: [
+              {
+                name: 'jw_uf',
+                value: 'uf-ok',
+                domain: '.imnu.edu.cn',
+                path: '/',
+                secure: true,
+                httpOnly: true,
+                expiresAt: Math.floor(Date.now() / 1000) + 3600,
+              },
+            ],
+          };
+        },
+      },
+      on() { return () => {}; },
+    };
+
+    const app = createSuperJLU(host);
+    await app.init();
+
+    const qr = await app.auth.qrStart!();
+    assert.equal(qr.shortId, 'short-abc');
+    assert.equal(await app.auth.qrPoll!(qr.shortId), 'pending');
+
+    qrConfirmed = true;
+    const [pollA, pollB] = await Promise.all([
+      app.auth.qrPoll!(qr.shortId),
+      app.auth.qrPoll!(qr.shortId),
+    ]);
+    assert.deepEqual(pollA, { step: 'success', username: '20231105999' });
+    assert.deepEqual(pollB, { step: 'success', username: '20231105999' });
+    assert.equal(cometCalls, 2); // 1 unscanned + 1 single-flight confirmed
+    assert.equal(casPostCalls, 1);
+    assert.equal(app.state.get().account?.studentId, '20231105999');
+    assert.equal(app.state.get().session.jwxt, 'ok');
+
+    const syncRes = await app.sync.all();
+    for (const [mod, st] of Object.entries(syncRes)) {
+      assert.notEqual(st.status, 'error', `module ${mod} should not fail: ${st.error?.message}`);
+    }
+    assert.equal(app.state.get().account?.name, '测试同学');
+
+    await app.auth.logout();
+    assert.equal(app.state.get().account, null);
+
+    const webRes = await app.auth.webLogin!();
+    assert.deepEqual(webRes, { step: 'success', username: '20231105999' });
+    assert.equal(app.state.get().account?.studentId, '20231105999');
+    assert.equal(app.state.get().session.jwxt, 'ok');
   });
 });

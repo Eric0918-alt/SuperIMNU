@@ -147,6 +147,7 @@ export function applyTermSync(record: SavedState, term: TermSelection | { error:
 }
 
 import { IEDU_ORIGIN, PORTAL } from '../net/sites.ts';
+import { fallbackOfficialGpa } from './official.ts';
 import {
   parseImnuCalendarAndPeriods,
   parseImnuExamRows,
@@ -293,7 +294,8 @@ export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: 
       return periods;
     },
     async officialGpa() {
-      return { source: 'imnu-jwxt', items: [], fetchedAt: now() };
+      const list = await grades();
+      return fallbackOfficialGpa(list, now()) ?? { source: 'official', items: [], fetchedAt: now() };
     },
     async completion() {
       return { plan: '', totalRequired: 0, totalEarned: 0, groups: [], fetchedAt: now() };

@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 @MainActor
-final class AuthWebLoginController: NSObject, WKNavigationDelegate, NSWindowDelegate {
+final class AuthWebLoginController: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver, NSWindowDelegate {
     private static var activeControllers = Set<AuthWebLoginController>()
 
     private let window: NSWindow
@@ -39,6 +39,7 @@ final class AuthWebLoginController: NSObject, WKNavigationDelegate, NSWindowDele
             window.center()
         }
         webView.navigationDelegate = self
+        webView.configuration.websiteDataStore.httpCookieStore.add(self)
         webView.load(URLRequest(url: url))
     }
 
@@ -53,22 +54,36 @@ final class AuthWebLoginController: NSObject, WKNavigationDelegate, NSWindowDele
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        scheduleSessionCheck()
+    }
+
+    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        scheduleSessionCheck()
+    }
+
+    private func scheduleSessionCheck() {
         guard !settled, let current = webView.url,
               current.host?.lowercased() == successHost else { return }
         let path = current.path.lowercased()
         if loginPathKeywords.contains(where: { path.contains($0.lowercased()) }) {
             return
         }
+        let finalUrl = current.absoluteString
         Task { @MainActor [weak self] in
-            await self?.tryCompleteIfAuthenticated(finalUrl: current.absoluteString)
+            await self?.tryCompleteIfAuthenticated(finalUrl: finalUrl)
         }
+    }
+
+    private func cleanupObservers() {
+        webView.navigationDelegate = nil
+        webView.configuration.websiteDataStore.httpCookieStore.remove(self)
+        window.delegate = nil
     }
 
     func windowWillClose(_ notification: Notification) {
         guard !settled else { return }
         settled = true
-        webView.navigationDelegate = nil
-        window.delegate = nil
+        cleanupObservers()
         let pending = continuation
         continuation = nil
         Self.activeControllers.remove(self)
@@ -76,7 +91,12 @@ final class AuthWebLoginController: NSObject, WKNavigationDelegate, NSWindowDele
     }
 
     private func tryCompleteIfAuthenticated(finalUrl: String) async {
-        guard !settled else { return }
+        guard !settled, let current = webView.url,
+              current.host?.lowercased() == successHost else { return }
+        let currentPath = current.path.lowercased()
+        if loginPathKeywords.contains(where: { currentPath.contains($0.lowercased()) }) {
+            return
+        }
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
         let imnuCookies = cookies.filter { cookie in
             let domain = cookie.domain.lowercased()
@@ -84,13 +104,14 @@ final class AuthWebLoginController: NSObject, WKNavigationDelegate, NSWindowDele
         }
         let hasJwxtSession = imnuCookies.contains { cookie in
             let name = cookie.name.lowercased()
-            return name == "jw_uf" || name == "jsessionid" || name == "tgc_uid_enc"
+            let domain = cookie.domain.lowercased()
+            let onJwxt = domain == "jwxt.imnu.edu.cn" || domain == ".jwxt.imnu.edu.cn" || domain == "imnu.edu.cn" || domain == ".imnu.edu.cn"
+            return onJwxt && (name == "jw_uf" || name == "jsessionid")
         }
         guard hasJwxtSession else { return }
         guard !settled else { return }
         settled = true
-        webView.navigationDelegate = nil
-        window.delegate = nil
+        cleanupObservers()
 
         let serialized: [[String: Any]] = imnuCookies.map { cookie in
             var item: [String: Any] = [
@@ -102,7 +123,7 @@ final class AuthWebLoginController: NSObject, WKNavigationDelegate, NSWindowDele
                 "httpOnly": cookie.isHTTPOnly,
             ]
             if let expires = cookie.expiresDate {
-                item["expiresAt"] = expires.timeIntervalSince1970 * 1000
+                item["expiresAt"] = expires.timeIntervalSince1970
             }
             return item
         }

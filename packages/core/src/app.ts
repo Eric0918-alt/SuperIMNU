@@ -611,11 +611,17 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       let result = staleSync(requested);
       // 同步结果写盘失败仍在暂停时重试（R2-12），但带重试键（课表类批次共用 term，其余用模块名 / 学期号，均与设置键不重名）：
       // 之后再次同步成功时取代旧条目，不会再用失败当时抓到的旧数据盖掉新结果（startModule、archiveTerm 同理）。
+      const student = batch.student();
       const writing = editProfile(record => {
         const archiveOnly = !examsOnly && 'value' in term && record.term !== term.value &&
           (record.term !== initialTerm || selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order);
         const applied = batch.applyTermSync(record, term, responses, at, examsOnly, archiveOnly,
           () => !!record.termSyncedAt?.schedule && currentWeek(at.slice(0, 10), calendar(record)) !== null, errorFor);
+        const { studentId, name } = student, account = record.account;
+        if (applied && account && (studentId && account.studentId !== studentId || name && account.name !== name)) {
+          record.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
+          if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: inferredCohort(record.account.studentId ?? account.username) };
+        }
         result = applied ? record.sync : staleSync(requested);
         return record;
       }, batch.guard, 'term');
@@ -645,8 +651,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       let partial: true | undefined;
       try {
         if (module === 'notices') {
-          const refreshed = await (await noticesModule()).refresh();
-          if (refreshed.partial) { partial = true; throw refreshed.error; }
+          if (customNotices || options.simulatorBase) {
+            const refreshed = await (await noticesModule()).refresh();
+            if (refreshed.partial) { partial = true; throw refreshed.error; }
+          }
         } else result = await batch.fetch[module]();
         status = { status: 'ok', at: now() };
       } catch (error) {
@@ -1222,28 +1230,29 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       },
       async qrStart() {
         await init();
+        if (demo) await app.demo.exit();
         if (!network?.auth.qrStart) throw new Error('当前宿主不支持二维码登录');
+        loginGeneration.direct++;
+        patch({ login: idleStep });
         return network.auth.qrStart();
       },
       async qrPoll(shortId: string) {
         await init();
+        if (demo) await app.demo.exit();
         if (!network?.auth.qrPoll) throw new Error('当前宿主不支持二维码登录');
         const step = await network.auth.qrPoll(shortId);
-        if (typeof step === 'object' && step.step === 'success') {
-          await writer.refresh();
-          patch(networkState());
+        if (typeof step === 'object' && step.step !== 'idle') {
+          if (step.step === 'success') await writer.refresh();
+          patch({ ...networkState(), login: step });
         }
         return step;
       },
-      async webLogin() {
-        await init();
-        if (!network?.auth.webLogin) throw new Error('当前宿主不支持网页登录');
-        const step = await network.auth.webLogin();
-        if (step.step === 'success') {
-          await writer.refresh();
-          patch(networkState());
-        }
-        return step;
+      webLogin() {
+        loginGeneration.direct++;
+        return applyLogin('direct', async () => {
+          if (!network?.auth.webLogin) throw new Error('当前宿主不支持网页登录');
+          return network.auth.webLogin();
+        });
       },
       async check() {
         await init();

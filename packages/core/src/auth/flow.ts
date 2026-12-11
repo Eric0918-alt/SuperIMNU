@@ -90,11 +90,24 @@ export function classifyImnuCometPoll(body: unknown): 'pending' | 'expired' | 'c
   return 'pending';
 }
 
+function randomFingerprint(): string {
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
 export class LoginFlow {
   #opts: FlowOptions;
   #qrJar: CookieJar | null = null;
   #casEntryUrl: string = casLoginUrl(CAS_SERVICE);
+  #qrFingerprint: string = randomFingerprint();
   #qrToken = 0;
+  #qrInFlight: Promise<LoginStep | 'pending' | 'expired'> | null = null;
+  #qrExchanging = false;
 
   constructor(opts: FlowOptions) {
     this.#opts = opts;
@@ -123,6 +136,9 @@ export class LoginFlow {
 
   async qrStart(): Promise<{ imageData: string; shortId: string }> {
     const token = ++this.#qrToken;
+    this.#qrInFlight = null;
+    this.#qrExchanging = false;
+    const fingerprint = randomFingerprint();
     const jar = this.#opts.sessions.newJar();
     // 从 jwxt.imnu.edu.cn 入口发起，跟随 303/302 初始化 jwxt 的 uid Cookie 与 auth 的 SID/query Cookie
     const entryRes = await this.#opts.transport.request(jar, this.#opts.route, 'GET', IEDU_ORIGIN + '/', {
@@ -155,15 +171,27 @@ export class LoginFlow {
     if (token === this.#qrToken) {
       this.#qrJar = jar;
       this.#casEntryUrl = landedUrl;
+      this.#qrFingerprint = fingerprint;
     }
     return { imageData: json.data.image_data, shortId: json.data.short_id };
   }
 
   async qrPoll(shortId: string): Promise<LoginStep | 'pending' | 'expired'> {
+    if (this.#qrInFlight) return this.#qrInFlight;
+    const task = this.#pollOnce(shortId).finally(() => {
+      if (this.#qrInFlight === task) this.#qrInFlight = null;
+    });
+    this.#qrInFlight = task;
+    return task;
+  }
+
+  async #pollOnce(shortId: string): Promise<LoginStep | 'pending' | 'expired'> {
     const jar = this.#qrJar;
     const casUrl = this.#casEntryUrl;
+    const fingerprint = this.#qrFingerprint;
     const token = this.#qrToken;
     if (!jar) return 'expired';
+    if (this.#qrExchanging) return 'pending';
     try {
       const pollRes = await this.#opts.transport.request(
         jar,
@@ -187,6 +215,7 @@ export class LoginFlow {
       const verdict = classifyImnuCometPoll(JSON.parse(pollRes.text()));
       if (verdict === 'pending' || verdict === 'expired') return verdict;
 
+      this.#qrExchanging = true;
       this.#step({ step: 'verifying' });
       // 与认证页 `$('#wx_work_login_container').parents('form').submit()` 一致：POST 当前 CAS 登录地址，提交隐藏域 fingerprint
       await this.#opts.transport.request(
@@ -196,7 +225,7 @@ export class LoginFlow {
         casUrl,
         {
           headers: { ...LOGIN_HEADERS, Origin: CAS_ORIGIN, Referer: casUrl },
-          form: { fingerprint: '' },
+          form: { fingerprint },
           casRedirect: true,
           raw: true,
           idempotent: false,
@@ -204,13 +233,25 @@ export class LoginFlow {
       );
       if (token !== this.#qrToken) return IDLE;
       const studentId = await probeCurrentStudent(this.#opts.transport, jar, this.#opts.route);
-      if (!studentId) return this.#step(rejected('session-expired', '扫码已确认但未能建立教务会话，请点击「打开网页登录」重试。'));
-      const accepted = await this.#opts.accept(jar, studentId, true, () => token === this.#qrToken);
-      if (!accepted) return IDLE;
+      if (!studentId) {
+        this.#qrJar = null;
+        return this.#step(rejected('session-expired', '扫码已确认但未能建立教务会话，请刷新二维码或点击「打开网页登录」重试。'));
+      }
+      const accepted = await this.#opts.accept(
+        jar,
+        studentId,
+        true,
+        () => token === this.#qrToken,
+        this.#opts.credentialRevision(studentId),
+      );
+      if (!accepted) {
+        return token !== this.#qrToken ? IDLE : this.#step(rejected('internal', '登录状态保存失败，请重试。'));
+      }
       this.#qrJar = null;
       return this.#step({ step: 'success', username: studentId });
     } catch (error) {
-      if (error instanceof SyntaxError) return 'pending';
+      if (error instanceof SyntaxError && !this.#qrExchanging) return 'pending';
+      this.#qrJar = null;
       return this.#step(errorStep(error));
     }
   }
@@ -235,8 +276,16 @@ export class LoginFlow {
       if (!studentId) {
         return this.#step(rejected('session-expired', '未能验证教务会话，请重试网页登录。'));
       }
-      const accepted = await this.#opts.accept(jar, studentId, true, () => token === this.#qrToken);
-      if (!accepted) return IDLE;
+      const accepted = await this.#opts.accept(
+        jar,
+        studentId,
+        true,
+        () => token === this.#qrToken,
+        this.#opts.credentialRevision(studentId),
+      );
+      if (!accepted) {
+        return token !== this.#qrToken ? IDLE : this.#step(rejected('internal', '登录状态保存失败，请重试。'));
+      }
       return this.#step({ step: 'success', username: studentId });
     } catch (error) {
       if (token !== this.#qrToken) return IDLE;
@@ -247,6 +296,8 @@ export class LoginFlow {
   cancel(): void {
     this.#qrToken++;
     this.#qrJar = null;
+    this.#qrInFlight = null;
+    this.#qrExchanging = false;
     this.#step(IDLE);
   }
 }
@@ -260,7 +311,9 @@ function injectWebCookies(jar: CookieJar, cookies: WebLoginCookie[]): void {
     secure: cookie.secure,
     httpOnly: cookie.httpOnly,
     hostOnly: !cookie.domain.startsWith('.'),
-    expires: cookie.expiresAt ?? null,
+    expires: cookie.expiresAt != null
+      ? (cookie.expiresAt > 1e11 ? cookie.expiresAt / 1000 : cookie.expiresAt)
+      : null,
   }));
   jar.import({ cookies: serialized });
 }
