@@ -1,0 +1,16 @@
+{
+  "name": "@superjlu/core",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "fast-check": "^4.0.0",
+    "typescript": "^5.8.0"
+  }
+}

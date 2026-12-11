@@ -1,0 +1,94 @@
+name: SuperIMNU
+options:
+  deploymentTarget:
+    macOS: "13.0"
+  createIntermediateGroups: true
+configs:
+  Debug: debug
+  Release: release
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEAD_CODE_STRIPPING: YES
+  configs:
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+      SWIFT_COMPILATION_MODE: wholemodule
+      DEPLOYMENT_POSTPROCESSING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      COPY_PHASE_STRIP: YES
+      ENABLE_HARDENED_RUNTIME: YES
+
+targetTemplates:
+  App:
+    type: application
+    settings:
+      base:
+        PRODUCT_NAME: SuperIMNU
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.ericlv.superimnu
+        SWIFT_OBJC_BRIDGING_HEADER: Shared/Web/LaunchClock.h
+    postBuildScripts:
+      - name: 拷贝包内资源
+        path: scripts/bundle-assets.sh
+        basedOnDependencyAnalysis: false
+  Tests:
+    type: bundle.unit-test
+    sources:
+      - path: Shared
+        excludes: [Theme]
+      - path: tests
+        excludes: [vectors, generate-vectors.py, http-fixture.py, core-fixture.js]
+      - path: tests/vectors
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+targets:
+  SuperIMNU-macOS:
+    templates: [App]
+    platform: macOS
+    sources:
+      - Shared
+      - macOS
+      - ../../packages/design/generated/apple/SJTheme.swift
+      - ../../packages/design/generated/widget-strings.json
+    info:
+      path: Config/Generated/macOS-Info.plist
+      properties:
+        CFBundleDisplayName: SuperIMNU
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [superimnu]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: false
+          NSExceptionDomains:
+            auth.imnu.edu.cn:
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSIncludesSubdomains: false
+        NSHumanReadableCopyright: SuperIMNU contributors (based on SuperJLU Atlas, MIT)
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Config/DeveloperID.entitlements
+  HostTests-macOS:
+    templates: [Tests]
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.ericlv.superimnu.tests.mac
+
+schemes:
+  SuperIMNU-macOS:
+    build:
+      targets:
+        SuperIMNU-macOS: all
+    test:
+      targets: [HostTests-macOS]
