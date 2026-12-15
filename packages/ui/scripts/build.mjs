@@ -20,7 +20,8 @@ export const DIST = join(UI, 'dist');
 // 123 → 125 KB（R8 前端修复，实测 122.6 → 124.2）：同步结果按模块判定（app/syncResult.ts，首屏与登录共用，+0.6）；成绩页复用核心的课程性质归类，
 // 核心 grades/index.ts 从 FakeApp 块拆成共用块（+0.5，真实核心下本来就在核心里）；「更多」与考试页共用考试纯逻辑（+0.3）。
 // 125 → 126 KB（core-B6 导出日历时说明哪些课缺上课时间未写入，app/files.ts + 两处导出入口，约 +0.25 KB）：总计含 15.3 KB 的 FakeApp 测试核心，产品口径看 smoke:real 的启动必需（85 KB / 目标 100 KB）。
-export const BUDGET = { initial: 45 * 1024, total: 126 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
+// 126 → 128 KB（计算机科学技术学院绩点计算规则 imnu-cs、学士学位必修课达标参考与规则浮层专业/年级手动覆盖 UI，全部位于懒加载 grades 块，首屏不变）。
+export const BUDGET = { initial: 45 * 1024, total: 128 * 1024, startup: 100 * 1024, startupCeiling: 105 * 1024 };
 
 const args = process.argv.slice(2);
 const flag = n => args.includes('--' + n);

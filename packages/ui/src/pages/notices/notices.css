@@ -1,5 +1,28 @@
-/* 通知：列表（2000 条也流畅：分批渲染 + content-visibility）、筛选胶囊、下拉刷新、详情、附件、频道管理。只用 tokens 变量。 */
-.notices .search{margin:var(--sp-1) 0 var(--sp-3-5)}
+/* 通知：官网筛选器、单栏目隔离列表（2000 条流畅）、筛选与排序、全部已读、历史回溯进度、详情、附件、订阅管理。只用 tokens 变量。 */
+.notices .search{margin:var(--sp-1) 0 var(--sp-3)}
+.nsite-bar{display:flex;flex-direction:column;gap:var(--sp-2-5);margin-bottom:var(--sp-3-5);padding:var(--sp-3) var(--sp-4)}
+.nsite-row{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap}
+.nsite-current{display:flex;align-items:center;gap:var(--sp-2);min-width:0}
+.nsite-current strong{font-size:var(--fs-body);line-height:var(--lh-body);font-weight:600;color:var(--ink)}
+.nsite-picker{display:flex;flex-direction:column;gap:var(--sp-3);margin-bottom:var(--sp-4)}
+.nsite-card{padding:var(--sp-4)}
+.nsite-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin-bottom:var(--sp-2-5);flex-wrap:wrap}
+.nsite-card-head h2{margin:0;font-size:var(--fs-body);line-height:var(--lh-body);font-weight:600;color:var(--ink)}
+.nsite-cols{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.ntoolbar{display:flex;align-items:center;gap:var(--sp-2);margin-bottom:var(--sp-3);flex-wrap:wrap}
+.ntoolbar .nchips{margin-bottom:0;flex:1;min-width:0}
+.ntoolbar-actions{display:flex;align-items:center;gap:var(--sp-1-5);flex:none;flex-wrap:wrap}
+.nbackfill{margin-bottom:var(--sp-3-5);padding:var(--sp-3-5) var(--sp-4)}
+.nbackfill-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap;margin-bottom:var(--sp-2-5)}
+.nbackfill-title{display:flex;flex-direction:column;gap:2px;min-width:0}
+.nbackfill-title strong{font-size:var(--fs-body);line-height:var(--lh-body);font-weight:600;color:var(--ink)}
+.nbackfill-controls{display:flex;align-items:center;gap:var(--sp-3);flex-wrap:wrap}
+.nbackfill-wb{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-footnote);line-height:var(--lh-footnote);color:var(--ink2)}
+.nbackfill-actions{display:flex;align-items:center;gap:var(--sp-2);margin-left:auto;flex-wrap:wrap}
+.nbackfill-prog{margin-top:var(--sp-3);display:flex;flex-direction:column;gap:var(--sp-1-5)}
+.nbackfill-bar{height:6px;border-radius:var(--r-pill);background:var(--bg-sunken);overflow:hidden}
+.nbackfill-fill{height:100%;background:var(--accent-fill);border-radius:var(--r-pill);transition:width var(--dur-base)}
+.nbackfill-stat{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);flex-wrap:wrap;color:var(--ink2);font-size:var(--fs-footnote);line-height:var(--lh-footnote);font-variant-numeric:tabular-nums}
 .nchips{margin-bottom:var(--sp-3-5)}
 .nlist{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--glass-border);border-radius:var(--r-lg);box-shadow:var(--sh-card);overflow:hidden}
 .nchunk{content-visibility:auto;contain-intrinsic-size:auto 3800px} /* 窗口内但在视口外的块也跳过布局与绘制；auto 记住上次真实高度 */
@@ -16,9 +39,10 @@
 html[data-big-text] .nrow-title{display:block;-webkit-line-clamp:unset;overflow:visible}
 .nrow.unread .nrow-title{font-weight:600}
 .nrow.read .nrow-title{color:var(--ink2)}
-.nrow-title .pill-warn{margin-right:6px;vertical-align:1px}
+.nrow-title .pill-warn,.nrow-title .pill-info{margin-right:6px;vertical-align:1px}
+.pill-info{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--r-pill);background:var(--info-soft);color:var(--info);font-size:var(--fs-caption);line-height:var(--lh-caption);font-weight:600}
 .nrow-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--ink3);min-width:0}
-.nrow-meta .nrow-dept{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:14em}
+.nrow-meta .nrow-dept{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:16em}
 html[data-big-text] .nrow-meta .nrow-dept{white-space:normal;max-width:none}
 .nrow-meta time{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
 .nrow-src{font-weight:600;color:var(--ink2)}
@@ -32,7 +56,7 @@ html[data-big-text] .nrow-meta .nrow-dept{white-space:normal;max-width:none}
 .ptr.ready .icon{color:var(--accent)}
 .ibtn.spin .icon{animation:nt-spin 1s linear infinite}
 @keyframes nt-spin{to{transform:rotate(360deg)}}
-html[data-reduce-motion] .ibtn.spin .icon{animation:none} /* 减少动态效果：不转，按钮禁用 + 「正在刷新…」副标题已说明状态 */
+html[data-reduce-motion] .ibtn.spin .icon{animation:none}
 /* 详情 */
 .ndetail-head{padding:var(--sp-2) 0 var(--sp-4)}
 .ndetail-head h1{font:var(--fw-title2) var(--fs-title2)/var(--lh-title2) var(--ff-title2);margin:0 0 var(--sp-2);text-wrap:pretty}
@@ -41,7 +65,7 @@ html[data-reduce-motion] .ibtn.spin .icon{animation:none} /* 减少动态效果�
 .ndetail-body{padding:var(--sp-4)}
 .ntext p{margin:0 0 .9em;font-size:var(--fs-body);line-height:1.7}
 .natt .row-value .badge{font-variant-numeric:tabular-nums}
-/* 频道管理 */
+/* 订阅管理 */
 .nmanage .seg{width:100%}
 .nchan{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2-5) var(--sp-2-5) var(--sp-2-5) var(--sp-4);min-height:max(calc(var(--hit) + 8px),var(--l-row-min-height))}
 .nchan+.nchan{border-top:1px solid var(--line)}

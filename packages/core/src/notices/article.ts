@@ -1,6 +1,6 @@
 import { flatMap } from '../compat.ts';
 import { decodeEntities, elements, hasClass, parseHtml, MAX_DEPTH, textContent, tokenize, voidTags } from '../html/index.ts';
-import { upgradeSchoolUrl } from '../allowlist.ts';
+import { isSchoolHost, upgradeSchoolUrl } from '../allowlist.ts';
 import type { Document, Element, HtmlToken } from '../html/index.ts';
 
 export interface Attachment { name: string; url: string }
@@ -25,7 +25,7 @@ export function httpUrl(raw: string | undefined, base: string): URL | null {
 }
 
 export function schoolHost(name: string): boolean {
-  return name === 'jlu.edu.cn' || name.endsWith('.jlu.edu.cn');
+  return isSchoolHost(name);
 }
 
 function mediaUrl(raw: string | undefined, base: string): string {

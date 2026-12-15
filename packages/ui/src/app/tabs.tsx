@@ -18,7 +18,7 @@ export interface PageModule {
 }
 export interface TabDef { id: TabId; label: string; icon: IconName; mobile: 'tab' | 'more'; load(): Promise<PageModule> }
 
-export const ENABLED_TABS: readonly TabId[] = ['schedule', 'grades', 'exams', 'more'];
+export const ENABLED_TABS: readonly TabId[] = ['schedule', 'grades', 'exams', 'notices', 'more'];
 
 const ALL_TABS: TabDef[] = [
   { id: 'schedule', label: '课表', icon: 'schedule', mobile: 'tab', load: () => Promise.resolve(SchedulePage) },

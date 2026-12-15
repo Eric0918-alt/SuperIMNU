@@ -7,9 +7,17 @@ import {
   parseImnuGradeRows,
   parseImnuScheduleHtmlParams,
   parseImnuScheduleRows,
+  parseImnuStudentProfile,
 } from '../src/jwxt/imnu.ts';
 import { classifyImnuCometPoll } from '../src/auth/flow.ts';
-import { createGradeRules, makeGrades } from '../src/grades/index.ts';
+import {
+  builtinSchemes,
+  computeGrades,
+  createGradeRules,
+  imnuCsDegreeRequirement,
+  isImnuCsMajor,
+  makeGrades,
+} from '../src/grades/index.ts';
 import { createSuperJLU } from '../src/app.ts';
 import type { HostBridge, HttpRequest, HttpResponse } from '../src/host.ts';
 
@@ -91,6 +99,97 @@ describe('IMNU jwxt adapter', () => {
     assert.deepEqual(slots[4]!.periods, [7, 8]);
     assert.equal(slots[4]!.name, '人工智能基础');
     assert.equal(slots[4]!.teacher, '殷老师');
+  });
+
+  it('parses student profile (college, major, cohort) from HTML and JSON', () => {
+    const html = `
+      <table>
+        <tr><th>院系名称</th><td>计算机科学技术学院</td><th>专业名称</th><td>计算机科学与技术（师范）</td></tr>
+        <tr><th>所在年级</th><td>2024级</td><th>班级</th><td>24计科1班</td></tr>
+      </table>
+    `;
+    assert.deepEqual(parseImnuStudentProfile(html), {
+      college: '计算机科学技术学院',
+      major: '计算机科学与技术（师范）',
+      cohort: 2024,
+      className: '24计科1班',
+    });
+    assert.deepEqual(parseImnuStudentProfile({ data: { yxmc: '计算机科学技术学院', zymc: '软件工程', sznj: '2023', bjmc: '23软工2班' } }), {
+      college: '计算机科学技术学院',
+      major: '软件工程',
+      cohort: 2023,
+      className: '23软工2班',
+    });
+  });
+
+  it('matches IMNU CS majors (ignoring parenthetical suffixes) and computes 2022-2023 & 2024-2025 GPA rules accurately', () => {
+    for (const m of ['计算机科学与技术', '计算机科学与技术（师范）', '网络工程', '软件工程(卓越)', '数据科学与大数据技术']) {
+      assert.equal(isImnuCsMajor(m), true, `should match ${m}`);
+    }
+    assert.equal(isImnuCsMajor('数学与应用数学'), false);
+    assert.equal(isImnuCsMajor(null), false);
+
+    const rules = createGradeRules();
+    assert.equal(rules.effective('auto', 2024, { major: '软件工程' }), 'imnu-cs');
+    assert.equal(rules.effective('auto', 2023, { major: '计算机科学与技术（师范）' }), 'imnu-cs');
+    assert.equal(rules.effective('auto', 2024, { major: '汉语言文学' }), 'reported');
+    assert.equal(imnuCsDegreeRequirement(2022), 1.9);
+    assert.equal(imnuCsDegreeRequirement(2023), 1.9);
+    assert.equal(imnuCsDegreeRequirement(2024), 2.3);
+    assert.equal(imnuCsDegreeRequirement(2026), 2.3);
+
+    // 2022-2023 级：4.5 阶梯制 + 五级制 + 二级制优先读教务 jd
+    const samples2023 = makeGrades([
+      { term: '2023-2024-1', name: 'A', credit: 2, scoreText: '100' },
+      { term: '2023-2024-1', name: 'B', credit: 2, scoreText: '95' },
+      { term: '2023-2024-1', name: 'C', credit: 2, scoreText: '94' },
+      { term: '2023-2024-1', name: 'D', credit: 2, scoreText: '90' },
+      { term: '2023-2024-1', name: 'E', credit: 2, scoreText: '85' },
+      { term: '2023-2024-1', name: 'F', credit: 2, scoreText: '80' },
+      { term: '2023-2024-1', name: 'G', credit: 2, scoreText: '75' },
+      { term: '2023-2024-1', name: 'H', credit: 2, scoreText: '70' },
+      { term: '2023-2024-1', name: 'I', credit: 2, scoreText: '65' },
+      { term: '2023-2024-1', name: 'J', credit: 2, scoreText: '60' },
+      { term: '2023-2024-1', name: 'K', credit: 2, scoreText: '59' },
+      { term: '2023-2024-1', name: 'L', credit: 2, scoreText: '优' },
+      { term: '2023-2024-1', name: 'M', credit: 2, scoreText: '良' },
+      { term: '2023-2024-1', name: 'N', credit: 2, scoreText: '中' },
+      { term: '2023-2024-1', name: 'O', credit: 2, scoreText: '及格' },
+      { term: '2023-2024-1', name: 'P', credit: 2, scoreText: '不及格' },
+      { term: '2023-2024-1', name: 'Q', credit: 2, scoreText: '合格', reportedPoint: 2.5 },
+      { term: '2023-2024-1', name: 'R', credit: 2, scoreText: '合格', reportedPoint: null },
+    ]);
+    assert.deepEqual(
+      samples2023.map(g => rules.pointOf(g, 'imnu-cs', 2023)),
+      [4.5, 4.5, 4.0, 4.0, 3.5, 3.0, 2.5, 2.0, 1.5, 1.0, 0, 4.5, 3.5, 2.5, 1.5, 0, 2.5, null],
+    );
+
+    // 2024-2025 级：5.0 线性制（60=1.0, +0.1/分）+ 五级制 + 二级制（合格=3.0, 不合格=0）
+    const samples2024 = makeGrades([
+      { term: '2024-2025-1', name: 'A', credit: 4, scoreText: '100', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'B', credit: 3, scoreText: '95', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'C', credit: 3, scoreText: '90', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'D', credit: 2, scoreText: '83', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'E', credit: 2, scoreText: '75', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'F', credit: 2, scoreText: '61', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'G', credit: 2, scoreText: '60', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'H', credit: 2, scoreText: '59', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'I', credit: 1, scoreText: '优', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'J', credit: 1, scoreText: '良', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'K', credit: 1, scoreText: '中', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'L', credit: 1, scoreText: '及格', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'M', credit: 1, scoreText: '不及格', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'N', credit: 2, scoreText: '合格', nature: '专业必修' },
+      { term: '2024-2025-1', name: 'O', credit: 1, scoreText: '不合格', nature: '专业必修' },
+    ]);
+    assert.deepEqual(
+      samples2024.map(g => rules.pointOf(g, 'imnu-cs', 2024)),
+      [5.0, 4.5, 4.0, 3.3, 2.5, 1.1, 1.0, 0, 4.5, 3.5, 2.5, 1.5, 0, 3.0, 0],
+    );
+    // 二级制在 2024 级计入 GPA，不计入 pass-fail 排除列表
+    const totals2024 = computeGrades(samples2024, builtinSchemes[0]!, 'imnu-cs', rules, 2024);
+    assert.equal(totals2024.excluded.filter(e => e.reason === 'pass-fail').length, 0);
+    assert.equal(totals2024.courses, samples2024.length);
   });
 
   it('parses grades with kcxz mapping and IMNU 0.5-step GPA fallback', () => {
@@ -266,10 +365,39 @@ describe('IMNU jwxt adapter', () => {
             return jsonReply(req.url, { ret: 0, data: [] });
           }
           if (req.url.includes('/admin/xsd/xsdcjcx/xsdQueryXscjList')) {
-            return jsonReply(req.url, { ret: 0, totalPages: 1, results: [] });
+            return jsonReply(req.url, {
+              ret: 0,
+              totalPages: 1,
+              results: [
+                { xnxq: '2024-2025-1', kcmc: '[1919110]数据结构', kcbh: '1919110', kcxz: '3', xf: '4.00', zhcj: '83', jd: 3.0, sfbk: '0' },
+                { xnxq: '2024-2025-1', kcmc: '[1919112]程序设计实践', kcbh: '1919112', kcxz: '3', xf: '2.00', zhcj: '合格', jd: null, sfbk: '0' },
+              ],
+            });
+          }
+          if (req.url.includes('/admin/xsd/xsjbxx/xskp')) {
+            return {
+              status: 200,
+              headers: [['content-type', 'text/html; charset=utf-8']],
+              body: Buffer.from(
+                '<table><tr><th>学院</th><td>计算机科学技术学院</td><th>专业</th><td>软件工程</td><th>所在年级</th><td>2024级</td></tr></table>',
+                'utf8',
+              ).toString('base64'),
+              url: req.url,
+            };
           }
           if (req.url.includes('/admin/xsd/kwglXsdKscx/ajaxXsksList')) {
             return jsonReply(req.url, { ret: 0, results: [] });
+          }
+          if (req.url === 'https://cs.imnu.edu.cn/tzgg.htm') {
+            return {
+              status: 200,
+              headers: [['content-type', 'text/html; charset=utf-8']],
+              body: Buffer.from(
+                '<div><div class="dateR gray">11/16/2026 09:00:00</div><a href="info/1029/5404.htm" class="nLink">关于开展2026年度研究生中期考核的通知</a></div><span>共1条</span>',
+                'utf8',
+              ).toString('base64'),
+              url: req.url,
+            };
           }
           throw new Error('Unexpected URL in test: ' + req.url);
         },
@@ -345,6 +473,14 @@ describe('IMNU jwxt adapter', () => {
       assert.notEqual(st.status, 'error', `module ${mod} should not fail: ${st.error?.message}`);
     }
     assert.equal(app.state.get().account?.name, '测试同学');
+    assert.equal(app.state.get().account?.major, '软件工程');
+    assert.equal(app.state.get().account?.cohort, 2024);
+    assert.equal(app.state.get().prefs.cohort, 2024);
+    assert.equal(app.grades.effectiveRule(), 'imnu-cs');
+    const autoTotals = app.grades.compute({ scheme: 'comprehensive' });
+    assert.equal(autoTotals.rule, 'imnu-cs');
+    // (4 * 3.3 + 2 * 3.0) / 6 = 19.2 / 6 = 3.2
+    assert.equal(autoTotals.gpa, 3.2);
 
     await app.auth.logout();
     assert.equal(app.state.get().account, null);

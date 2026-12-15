@@ -21,6 +21,9 @@
   - 免登录离线可用：支持拖入教务导出的 `.xlsx` / `.xls` / `.csv` 成绩单在本地计算加权平均分与平均学分绩点。
 - **考试安排倒计时**
   - 集中展示考试日期、时间、考场与座位号，自动区分待考倒计时、正在进行与已结束，支持一键导出日历。
+- **学院历史通知栏（免登录直连）**
+  - 收录计算机科学技术学院官网全部 10 个核心栏目（通知公告、学院动态、本科/研究生/继续教育、科学研究、党团建设、公共资源、师资名录/队伍），全量翻页抓取并按时间正序/倒序排列。
+  - 本地永久归档：官网列表撤下的公示自动标为「已下架」不删除；支持手动限速回溯历史文章编号（可随时暂停续扫）及可选互联网档案馆（`web.archive.org`）快照补充。
 - **macOS 原生顶部菜单栏、Dock 角标与上课提醒**
   - 顶部状态栏实时展示正在上 / 下一节课及今日完整课表；关闭主窗口（`⌘W`）后菜单栏常驻。
   - Dock 图标角标动态显示今日剩余未上完课数；支持原生本地通知课前提醒。
@@ -33,7 +36,7 @@
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `⌘1` / `⌘2` / `⌘3` / `⌘4` | 切换至 **课表 / 成绩 / 考试 / 更多** |
+| `⌘1` / `⌘2` / `⌘3` / `⌘4` / `⌘5` | 切换至 **课表 / 成绩 / 考试 / 通知 / 更多** |
 | `⌘R` | 立即同步教务数据 |
 | `⌘,` | 打开「更多（设置）」 |
 | `⌘W` | 关闭主窗口（顶部菜单栏继续常驻） |
@@ -64,7 +67,10 @@ xcodegen generate --spec apps/apple/project.yml
 xcodebuild -project apps/apple/SuperIMNU.xcodeproj -scheme SuperIMNU-macOS \
   -destination 'platform=macOS' -derivedDataPath apps/apple/build CODE_SIGNING_ALLOWED=NO test
 
-# 4. 打包 Apple Silicon + Intel 通用免证书安装包 (.dmg)
+# 4. 本机编译并安装到 /Applications/SuperIMNU.app（自动使用本地代码签名证书以保留钥匙串数据）
+./apps/apple/scripts/install-macos.sh --open
+
+# 5. 打包 Apple Silicon + Intel 通用免证书安装包 (.dmg)
 ./apps/apple/scripts/release-macos.sh --ad-hoc ./dist
 ```
 

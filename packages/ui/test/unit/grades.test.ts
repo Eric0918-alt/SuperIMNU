@@ -2,7 +2,7 @@
 // （随机成绩 × 随机勾选 × 三种规则 × 学期筛选，种子可复现）、两规则逐课差异、方案名校验。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoRule, cohortText, delta, excludedGroups, filterGrades, fmtPoint, groupByTerm, isFail, previewTotals, retakeLabel, roundEven, ruleDiff, ruleState, schemeNameError, selectedBy, sortTerms, termLabel } from '../../src/pages/grades/logic.ts';
+import { autoRule, cohortText, computeRequiredGpa, delta, excludedGroups, filterGrades, fmtPoint, groupByTerm, isFail, previewTotals, retakeLabel, roundEven, ruleDiff, ruleState, schemeNameError, selectedBy, sortTerms, termLabel } from '../../src/pages/grades/logic.ts';
 import { builtinSchemes, computeGrades, createGradeRules, makeGrades, selectedBy as coreSelectedBy } from '../../../core/src/grades/index.ts';
 import type { GpaRuleId, Grade, Scheme } from '../../src/types.ts';
 import { rng } from './prng.ts';
@@ -60,22 +60,16 @@ test('不及格 / 重修标记', () => {
   assert.deepEqual([retakeLabel(a), retakeLabel({ ...a, retake: 'failed-retake' }), retakeLabel(d)], [null, '不及格重修', '主动重修']);
 });
 
-test('规则状态：未配置新版 → 未启用（而不是隐藏）；旧版未核实；教务绩点已核实；配置后的新版按 verified', () => {
+test('规则状态与自动选择：计算机科学技术学院四专业自动命中 imnu-cs，其他回退 reported', () => {
   const g = randomGrades(rng(3), 40);
   const rules = createGradeRules();
-  const st = Object.fromEntries(rules.info.map(i => [i.id, ruleState(i, g, (x, r) => rules.pointOf(x, r, 2024))]));
-  assert.deepEqual(st, { 'jlu-2016': 'unverified', 'jlu-new': 'disabled', reported: 'verified' });
-  const configured = createGradeRules({ cohorts: { from: 2025 }, scores: [[90, 4], [60, 1]], verified: false, source: '测试' });
-  const nw = configured.info.find(i => i.id === 'jlu-new')!;
-  assert.equal(ruleState(nw, g, (x, r) => configured.pointOf(x, r, 2025)), 'unverified');
-  assert.equal(ruleState({ ...nw, summary: '按配置的表换算。' }, g, () => null), 'disabled', '一门都换算不出 → 未启用');
-  assert.equal(cohortText(nw.cohorts), '2025 级及以后');
-  // 「自动」选择：新版未启用 → 旧版；启用且年级在范围内 → 新版；年级未知 → 旧版
-  assert.equal(autoRule(rules.info, st as never, 2030), 'jlu-2016');
-  const st2 = { 'jlu-2016': 'unverified', 'jlu-new': 'unverified', reported: 'verified' } as const;
-  assert.deepEqual([autoRule(configured.info, st2, 2025), autoRule(configured.info, st2, 2024), autoRule(configured.info, st2, null)], ['jlu-new', 'jlu-2016', 'jlu-2016']);
-  assert.deepEqual([2025, 2024, null].map(c => configured.effective('auto', c)), ['jlu-new', 'jlu-2016', 'jlu-2016'], '与核心 effective(auto) 一致');
-  assert.equal(cohortText({ from: 2020, to: 2024 }), '2020–2024 级');
+  const st = Object.fromEntries(rules.info.map(i => [i.id, ruleState(i, g, (x, r) => rules.pointOf(x, r, 2024))])) as Record<GpaRuleId, 'verified' | 'unverified' | 'disabled'>;
+  assert.deepEqual(st, { 'imnu-cs': 'verified', reported: 'verified', 'jlu-2016': 'verified' });
+  assert.equal(autoRule(rules.info, st, 2024, '计算机科学与技术'), 'imnu-cs');
+  assert.equal(autoRule(rules.info, st, 2023, '软件工程（方向）'), 'imnu-cs');
+  assert.equal(autoRule(rules.info, st, 2024, '数学与应用数学'), 'reported');
+  assert.equal(autoRule(rules.info, st, 2024, null), 'reported');
+  assert.equal(cohortText({ from: 2022, to: 2025 }), '2022–2025 级');
   assert.equal(cohortText(null), null);
 });
 
@@ -92,36 +86,38 @@ test('selectedBy 与核心一致（覆盖项 / 旧键 / 内置基础方案）', 
   }
 });
 
-test('差分：即时预览 previewTotals 与核心 computeGrades 完全一致（5 个种子 × 30 组 × 3 规则 × 学期筛选）', () => {
+test('差分：即时预览 previewTotals 与核心 computeGrades 完全一致（5 个种子 × 30 组 × 3 规则 × 2023/2024 年级 × 学期筛选）', () => {
   for (const seed of [1, 2, 3, 99, 2026]) {
     const r = rng(seed);
     for (let k = 0; k < 30; k++) {
       const g = randomGrades(r, 1 + Math.floor(r() * 80));
-      const rules = createGradeRules(r() < 0.5 ? undefined : { cohorts: { from: 2025 }, scores: [[90, 4], [85, 3.7], [80, 3.3], [60, 1]], levels: { 优秀: 4, 良好: 3.5 } });
-      const cohort = r() < 0.5 ? 2024 : 2025;
+      const rules = createGradeRules();
+      const cohort = r() < 0.5 ? 2023 : 2024;
       const selected = new Set(g.filter(() => r() < 0.7).map(x => x.key));
       const scheme: Scheme = { id: 'p', name: 'p', base: null, overrides: Object.fromEntries([...selected].map(key => [key, true])), builtin: false };
       const terms = r() < 0.5 ? undefined : [g[0]!.term];
-      for (const rule of ['jlu-2016', 'jlu-new', 'reported'] as GpaRuleId[]) {
+      for (const rule of ['imnu-cs', 'jlu-2016', 'reported'] as GpaRuleId[]) {
         const core = computeGrades(g, scheme, rule, rules, cohort, terms);
         const mine = previewTotals(g, selected, rule, (x, rr) => rules.pointOf(x, rr, cohort), terms);
         const { warnings: _w, rule: _r, scheme: _s, terms: _t, ...rest } = core;
-        assert.deepEqual(mine, rest, `seed ${seed}#${k} ${rule}`);
+        assert.deepEqual(mine, rest, `seed ${seed}#${k} ${rule} cohort=${cohort}`);
       }
     }
   }
 });
 
-test('内置方案下的排除原因分组', () => {
+test('内置方案下的排除原因分组与必修课学位绩点计算', () => {
   const g = makeGrades([
     { term: 't', name: '军事理论', credit: 2, scoreText: '通过', nature: '必修' }, { term: 't', name: '形势与政策', credit: 0, scoreText: '通过', nature: '必修' },
     { term: 't', name: '社会实践', credit: 2, scoreText: '缓考', nature: '必修' }, { term: 't', name: '图形学', credit: 3, scoreText: '83', nature: '限选' },
+    { term: 't', name: '数据结构', credit: 4, scoreText: '83', nature: '专业必修' },
   ]);
   const rules = createGradeRules();
   const all = computeGrades(g, builtinSchemes.find(s => s.id === 'comprehensive')!, 'jlu-2016', rules, 2024);
   assert.deepEqual(excludedGroups(all).map(x => [x.reason, x.keys.length]), [['pass-fail', 1], ['zero-credit', 1], ['unparseable', 1]]);
-  const pg = computeGrades(g, builtinSchemes.find(s => s.id === 'postgraduate')!, 'jlu-2016', rules, 2024);
-  assert.deepEqual(excludedGroups(pg).map(x => [x.reason, x.keys.length]), [['not-selected', 2], ['zero-credit', 1], ['unparseable', 1]], '保研方案：限选与军事理论未选');
+  // 2024 级 imnu-cs 下：必修课包含「军事理论（通过=3.0, 2学分）」与「数据结构（83=3.3, 4学分）」→ (2*3.0 + 4*3.3)/6 = 3.2
+  const req = computeRequiredGpa(g, (x, r) => rules.pointOf(x, r, 2024), 'imnu-cs');
+  assert.deepEqual(req, { gpa: 3.2, credits: 6, courses: 2 });
 });
 
 test('两规则逐课差异只列参与计算且绩点不同的课', () => {

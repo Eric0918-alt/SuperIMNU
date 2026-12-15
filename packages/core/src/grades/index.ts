@@ -8,7 +8,35 @@ export type GradeApp = Omit<SuperJLU, 'grades'> & {
 };
 
 const levelScores: Record<string, number> = { 优: 95, 优秀: 95, 良: 85, 良好: 85, 中: 75, 中等: 75, 及格: 65, 不及格: 55 };
-const legacyScores: Record<string, number> = { 优秀: 95, 良好: 85, 中等: 75, 及格: 65, 不及格: 55, 不通过: 0 };
+const legacyScores: Record<string, number> = { 优: 95, 优秀: 95, 良: 85, 良好: 85, 中: 75, 中等: 75, 及格: 65, 不及格: 55, 不通过: 0 };
+const fiveLevelPoints: Record<string, number> = { 优: 4.5, 优秀: 4.5, 良: 3.5, 良好: 3.5, 中: 2.5, 中等: 2.5, 及格: 1.5, 不及格: 0 };
+const twoLevelPoints2024: Record<string, number> = { 合格: 3.0, 通过: 3.0, 不合格: 0, 不通过: 0, 未通过: 0 };
+
+export const IMNU_CS_MAJORS = [
+  '计算机科学与技术',
+  '网络工程',
+  '软件工程',
+  '数据科学与大数据技术',
+] as const;
+
+export function isImnuCsMajor(major?: string | null): boolean {
+  if (!major) return false;
+  const base = major.trim().normalize('NFKC').replace(/\s+/g, '').replace(/[([（【].*$/, '');
+  return (IMNU_CS_MAJORS as readonly string[]).includes(base);
+}
+
+export function imnuCsTier(cohort: number | null): '2022-2023' | '2024-2025' {
+  return cohort !== null && cohort <= 2023 ? '2022-2023' : '2024-2025';
+}
+
+export function imnuCsDegreeRequirement(cohort: number | null): number {
+  return imnuCsTier(cohort) === '2022-2023' ? 1.9 : 2.3;
+}
+
+export interface GpaRuleProfile {
+  major?: string | null;
+  college?: string | null;
+}
 // Starts of non-ASCII Unicode 17.0.0 decimal digit blocks.
 const decimalStarts = [
   0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
@@ -38,6 +66,28 @@ function imnuPoint(label: string): number | null {
   if (score === null) return null;
   if (score < 60) return 0;
   return imnuTable.find(([min]) => score >= min)?.[1] ?? 0;
+}
+
+function imnuCsPoint(grade: Grade, cohort: number | null): number | null {
+  const label = scoreLabel(grade.scoreText);
+  if (imnuCsTier(cohort) === '2022-2023') {
+    if (grade.passFail || Object.prototype.hasOwnProperty.call(twoLevelPoints2024, label) || /^(?:pass|fail)$/i.test(label)) {
+      return grade.reportedPoint;
+    }
+    if (Object.prototype.hasOwnProperty.call(fiveLevelPoints, label)) return fiveLevelPoints[label]!;
+    const score = numericScore(label);
+    if (score === null) return null;
+    if (score < 60) return 0;
+    return imnuTable.find(([min]) => score >= min)?.[1] ?? 0;
+  }
+  if (Object.prototype.hasOwnProperty.call(fiveLevelPoints, label)) return fiveLevelPoints[label]!;
+  if (Object.prototype.hasOwnProperty.call(twoLevelPoints2024, label)) return twoLevelPoints2024[label]!;
+  if (/^pass$/i.test(label)) return 3.0;
+  if (/^fail$/i.test(label)) return 0;
+  const score = numericScore(label);
+  if (score === null) return null;
+  if (score < 60) return 0;
+  return Math.round((Math.min(100, score) - 50) * 10) / 100;
 }
 const passFail = /^(?:通过|不通过|未通过|合格|不合格|pass|fail)$/i;
 export const finite = (value: unknown): number | null => {
@@ -108,13 +158,26 @@ export interface NewGpaRule {
 
 export function createGradeRules(_config?: NewGpaRule) {
   const info: GpaRuleInfo[] = [
+    {
+      id: 'imnu-cs',
+      label: '计算机科学技术学院绩点计算',
+      summary: '适用于计算机科学与技术、网络工程、软件工程、数据科学与大数据技术专业：2022–2023 级按 4.5 分制 0.5 阶梯换算（95+=4.5…60+=1.0）；2024–2025 级按 5.0 分制线性换算（60 分=1.0，每增 1 分+0.1；五级制 4.5/3.5/2.5/1.5/0；二级制合格=3.0、不合格=0）。',
+      verified: true,
+      cohorts: { from: 2022, to: 2025 },
+      source: '《计算机科学技术学院各专业本科生学士学位授予说明》',
+    },
     { id: 'reported', label: '教务单科绩点', summary: '优先使用教务单科绩点，离线导入缺失时按内师大 0.5 阶梯换算（95+=4.5, 90+=4.0, ..., 60+=1.0）。', verified: true, cohorts: null },
     { id: 'jlu-2016', label: '内师大标准换算', summary: '按内师大 0.5 阶梯分段换算（95+=4.5, 90+=4.0, 85+=3.5, 80+=3.0, 75+=2.5, 70+=2.0, 65+=1.5, 60+=1.0）。', verified: true, cohorts: null },
   ];
-  function effective(_preference: Prefs['gpaRule'], _cohort: number | null): GpaRuleId {
-    return _preference === 'jlu-2016' ? 'jlu-2016' : 'reported';
+  function effective(preference: Prefs['gpaRule'], _cohort: number | null, profile?: GpaRuleProfile): GpaRuleId {
+    if (preference === 'imnu-cs') return 'imnu-cs';
+    if (preference === 'jlu-2016') return 'jlu-2016';
+    if (preference === 'reported') return 'reported';
+    if (preference === 'auto') return isImnuCsMajor(profile?.major) ? 'imnu-cs' : 'reported';
+    return 'reported';
   }
-  function pointOf(grade: Grade, rule: GpaRuleId, _cohort: number | null = null): number | null {
+  function pointOf(grade: Grade, rule: GpaRuleId, cohort: number | null = null): number | null {
+    if (rule === 'imnu-cs') return imnuCsPoint(grade, cohort);
     if (grade.passFail) return null;
     if (rule === 'jlu-2016') return imnuPoint(grade.scoreText.trim());
     return grade.reportedPoint ?? imnuPoint(grade.scoreText.trim());
@@ -189,12 +252,19 @@ export function computeGrades(grades: Grade[], scheme: Scheme, rule: GpaRuleId, 
   let credits = 0, courses = 0, scoreCredits = 0, pointsCredits = 0, weighted = 0, points = 0, estimatedPoints = 0;
   for (const grade of grades) {
     if (termSet && !termSet.has(grade.term)) continue;
-    const reason = grade.credit <= 0 ? 'zero-credit' : !selectedBy(scheme, grade) ? 'not-selected' : grade.passFail && !(rule === 'jlu-2016' && grade.scoreText.trim() === '不通过') ? 'pass-fail' : null;
-    if (reason) {
-      excluded.push({ key: grade.key, reason });
+    if (grade.credit <= 0) {
+      excluded.push({ key: grade.key, reason: 'zero-credit' });
+      continue;
+    }
+    if (!selectedBy(scheme, grade)) {
+      excluded.push({ key: grade.key, reason: 'not-selected' });
       continue;
     }
     const point = rules.pointOf(grade, rule, cohort);
+    if (grade.passFail && point === null && !(rule === 'jlu-2016' && grade.scoreText.trim() === '不通过')) {
+      excluded.push({ key: grade.key, reason: 'pass-fail' });
+      continue;
+    }
     if (grade.score === null) excluded.push({ key: grade.key, reason: 'unparseable' });
     if (grade.score === null && point === null) continue;
     credits += grade.credit;
@@ -212,7 +282,7 @@ export function computeGrades(grades: Grade[], scheme: Scheme, rule: GpaRuleId, 
   const warnings: string[] = [];
   if (excluded.some(item => item.reason === 'unparseable')) warnings.push('无法换算的成绩未计入加权分。');
   if (pointsCredits < credits) warnings.push('部分课程缺少可用的绩点。');
-  if (rule === 'jlu-new' && !rules.info[1]?.verified) warnings.push(rules.info[1]!.summary);
+  if (rule === 'imnu-cs' && cohort === null) warnings.push('未识别到入学年级，当前默认按 2024–2025 级规则换算，可在「绩点规则」中手动指定年级。');
   if (estimatedPoints && rule === 'reported') warnings.push(`${estimatedPoints} 门课程采用估算绩点。`);
   return {
     rule, scheme: scheme.id, terms: terms ?? 'all', credits, courses,

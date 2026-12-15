@@ -48,6 +48,116 @@ export function formatTermName(termId: string): string {
   return `${m[1]}学年 第${m[2]}学期`;
 }
 
+export interface ImnuStudentProfile {
+  studentId?: string;
+  name?: string;
+  college?: string;
+  major?: string;
+  cohort?: number;
+  className?: string;
+}
+
+function cleanProfileValue(raw: unknown): string | undefined {
+  const value = stripHtml(raw).replace(/^[：:]\s*/, '').trim();
+  if (!value || value.length > 40 || /^[-—–/]+$/.test(value) || /^(?:请选择|全部|无|null|undefined)$/i.test(value)) {
+    return undefined;
+  }
+  return value;
+}
+
+function parseCohortYear(raw: unknown): number | undefined {
+  const m = /\b(19\d{2}|20\d{2})\b/.exec(String(raw ?? ''));
+  if (!m) return undefined;
+  const year = Number(m[1]);
+  return year >= 1990 && year <= 2099 ? year : undefined;
+}
+
+function parseProfileObject(obj: Record<string, unknown>): ImnuStudentProfile {
+  const nested = [obj.data, obj.obj, obj.result, Array.isArray(obj.results) ? obj.results[0] : undefined, Array.isArray(obj.rows) ? obj.rows[0] : undefined]
+    .find(v => v && typeof v === 'object' && !Array.isArray(v)) as Record<string, unknown> | undefined;
+  const src = nested ? { ...obj, ...nested } : obj;
+  const studentId = cleanProfileValue(src.xh ?? src.xsxh ?? src.currentUserName);
+  const name = cleanProfileValue(src.xm ?? src.xsxm ?? src.realname);
+  const college = cleanProfileValue(src.yxmc ?? src.xymc ?? src.ssyxmc ?? src.xy ?? src.dwmc);
+  const major = cleanProfileValue(src.zymc ?? src.zyfxmc ?? src.zy);
+  const cohort = parseCohortYear(src.sznj ?? src.nj ?? src.rxnj ?? src.njmc);
+  const className = cleanProfileValue(src.bjmc ?? src.xzb ?? src.bj);
+  return {
+    ...(studentId ? { studentId } : {}),
+    ...(name ? { name } : {}),
+    ...(college ? { college } : {}),
+    ...(major ? { major } : {}),
+    ...(cohort !== undefined ? { cohort } : {}),
+    ...(className ? { className } : {}),
+  };
+}
+
+function extractHtmlField(html: string, labelPattern: string, inputNames: string[]): string | undefined {
+  // 1) Table cell pair: <th>专业</th><td>软件工程</td> or <td>专业名称：</td><td>软件工程</td>
+  const tdRe = new RegExp(`(?:${labelPattern})\\s*[：:]?\\s*<\\/t[hd]>\\s*<td[^>]*>([\\s\\S]{1,120}?)<\\/td>`, 'i');
+  const tdMatch = tdRe.exec(html);
+  if (tdMatch?.[1]) {
+    const val = cleanProfileValue(tdMatch[1]);
+    if (val) return val;
+  }
+  // 2) Label/span sibling: <span>专业：</span><span>软件工程</span> or <label>专业</label><input value="软件工程">
+  const sibRe = new RegExp(`(?:${labelPattern})\\s*[：:]?\\s*<\\/(?:span|label|dt|strong|b|div)>\\s*<(?:span|dd|div|p|em|strong)[^>]*>([\\s\\S]{1,120}?)<\\/`, 'i');
+  const sibMatch = sibRe.exec(html);
+  if (sibMatch?.[1]) {
+    const val = cleanProfileValue(sibMatch[1]);
+    if (val) return val;
+  }
+  // 3) Hidden/text input with known id/name
+  for (const attr of inputNames) {
+    const in1 = new RegExp(`(?:id|name)=["']${attr}["'][^>]*value=["']([^"']+)["']`, 'i').exec(html);
+    const in2 = new RegExp(`value=["']([^"']+)["'][^>]*(?:id|name)=["']${attr}["']`, 'i').exec(html);
+    const val = cleanProfileValue(in1?.[1] ?? in2?.[1]);
+    if (val) return val;
+  }
+  // 4) Inline text: 专业：计算机科学与技术
+  const plain = stripHtml(html);
+  const inlineRe = new RegExp(`(?:${labelPattern})\\s*[：:]\\s*([^\\s,;，；|｜]{2,30})`, 'i');
+  const inlineMatch = inlineRe.exec(plain);
+  if (inlineMatch?.[1]) {
+    const val = cleanProfileValue(inlineMatch[1]);
+    if (val) return val;
+  }
+  return undefined;
+}
+
+export function parseImnuStudentProfile(payloadOrHtml: unknown): ImnuStudentProfile {
+  if (!payloadOrHtml) return {};
+  if (typeof payloadOrHtml === 'object' && !Array.isArray(payloadOrHtml)) {
+    return parseProfileObject(payloadOrHtml as Record<string, unknown>);
+  }
+  const text = String(payloadOrHtml).trim();
+  if (!text) return {};
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parseProfileObject(parsed as Record<string, unknown>);
+      }
+    } catch { /* fall through to HTML parsing */ }
+  }
+  const nameFromTitle = /学年第[123一二三]学期\s*([^\s<>"'()（）]{2,16})的课表/.exec(text)?.[1];
+  const studentId = extractHtmlField(text, '学号', ['xh', 'xsxh']);
+  const name = extractHtmlField(text, '姓名', ['xm', 'xsxm']) ?? cleanProfileValue(nameFromTitle);
+  const college = extractHtmlField(text, '院系(?:名称)?|学院(?:名称)?|所在院系|所在学院', ['yxmc', 'xymc', 'ssyxmc']);
+  const major = extractHtmlField(text, '专业(?:名称|方向)?|所在专业', ['zymc', 'zyfxmc', 'zy']);
+  const rawCohort = extractHtmlField(text, '所在年级|入学年级|当前年级|年级', ['sznj', 'nj', 'rxnj']);
+  const cohort = parseCohortYear(rawCohort);
+  const className = extractHtmlField(text, '行政班(?:级)?|班级(?:名称)?|所在班级', ['bjmc', 'xzb']);
+  return {
+    ...(studentId ? { studentId } : {}),
+    ...(name ? { name } : {}),
+    ...(college ? { college } : {}),
+    ...(major ? { major } : {}),
+    ...(cohort !== undefined ? { cohort } : {}),
+    ...(className ? { className } : {}),
+  };
+}
+
 export function parseImnuScheduleHtmlParams(html: string): { xhid: string; xqdm: string; studentName?: string } {
   const xhid = /id=["']xhid["'][^>]*value=["']([^"']+)["']/i.exec(html)?.[1]
     ?? /value=["']([^"']+)["'][^>]*id=["']xhid["']/i.exec(html)?.[1]

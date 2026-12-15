@@ -33,7 +33,7 @@ export function selectAccount(latest: StateArchive, username: string | null, rou
     const next = nextProfiles.get(username);
     nextProfiles.delete(username);
     nextProfiles.set(previous, saved);
-    const prefs = { ...saved.prefs, cohort: next?.prefs.cohort ?? null,
+    const prefs = { ...saved.prefs, cohort: next?.prefs.cohort ?? null, major: next?.prefs.major ?? null,
       defaultScheme: next?.prefs.defaultScheme ?? 'comprehensive', gpaRule: next?.prefs.gpaRule ?? saved.prefs.gpaRule };
     record = next ? { ...next, prefs } : { ...blankSaved(prefs), termSyncedAt: {} };
   }
@@ -45,7 +45,8 @@ export function selectAccount(latest: StateArchive, username: string | null, rou
   }
   const account = username === null ? null : record.account ?? { username, studentId: accountId(username) };
   const prefs = { ...record.prefs, route,
-    cohort: record.explicitCohort ? record.prefs.cohort : inferredCohort(account?.studentId ?? account?.username) };
+    cohort: record.explicitCohort ? record.prefs.cohort : (account?.cohort ?? inferredCohort(account?.studentId ?? account?.username)),
+    major: record.explicitMajor ? (record.prefs.major ?? null) : (account?.major ?? null) };
   return { record: { ...record, account, prefs, sync: restoreStatuses(record.sync, at) }, profiles: nextProfiles };
 }
 

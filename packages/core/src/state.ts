@@ -7,6 +7,8 @@ import type { CompletionData, PlanData } from './jwxt/plan.ts';
 import type { CredentialRecord } from './auth/credentials.ts';
 import type { SessionRecord } from './auth/sessions.ts';
 import type { NoticeCache } from './notices/index.ts';
+import { DEFAULT_NOTICE_CHANNELS } from './notices/catalog.ts';
+import { normalizeNoticeChannels } from './notices/channels.ts';
 export interface MigrationReport {
   complete?: boolean;
   source?: string;
@@ -26,9 +28,9 @@ export const moduleIds: ModuleId[] = ['schedule', 'grades', 'exams', 'calendar',
 export const initialStatuses = () => fromEntries(moduleIds.map(module => [module, { status: 'idle', at: null }])) as AppState['sync'];
 export const initialSession = (): AppState['session'] => ({ jwxt: 'none', vpn: 'none', checkedAt: null });
 export const defaultPrefs = (): Prefs => ({
-  theme: 'system', route: 'direct', gpaRule: 'reported', cohort: null, defaultScheme: 'comprehensive',
+  theme: 'system', route: 'direct', gpaRule: 'auto', cohort: null, major: null, defaultScheme: 'comprehensive',
   applyAdjustments: true, classReminderMinutes: null, lockscreenNextClass: false, roomFavorites: [],
-  noticeChannels: ['oa'], updateChannel: 'off',
+  noticeChannels: [...DEFAULT_NOTICE_CHANNELS], updateChannel: 'off',
 });
 
 type TermData = Pick<JwxtResult, 'schedule' | 'calendar' | 'exams' | 'adjustments'>;
@@ -39,6 +41,7 @@ export interface SavedState {
   account: AppState['account'];
   prefs: Prefs;
   explicitCohort: boolean;
+  explicitMajor?: boolean;
   updateCheckRevision?: string;
   migration?: MigrationReport;
   edited?: string[];
@@ -68,7 +71,7 @@ export interface SavedState {
   sync: AppState['sync'];
 }
 export function blankSaved(prefs = defaultPrefs()): SavedState {
-  return { version: 1, account: null, prefs, explicitCohort: false, term: '', termStarts: {}, schoolCalendar: null,
+  return { version: 1, account: null, prefs, explicitCohort: false, explicitMajor: false, term: '', termStarts: {}, schoolCalendar: null,
     periods: [], schoolSlots: [], adjustments: { term: '', items: [] }, overlay: { version: 2, terms: {} }, schoolGrades: [],
     gradeSource: 'school', schemes: [], exams: [], officialGpa: null, completion: null, plan: null,
     notices: [], subscriptions: [], sync: initialStatuses() };
@@ -207,7 +210,16 @@ export function normalizeSaved(record: SavedState, at: string): SavedState {
       else sync[key] = { status: 'stale', at: null };
     }
   }
-  return { ...blankSaved(), ...rest, term, termSyncedAt, prefs: { ...defaultPrefs(), ...record.prefs },
+  const migratedRule: Prefs['gpaRule'] = !record.edited?.includes('gpaRule') && record.prefs?.gpaRule === 'reported'
+    ? 'auto'
+    : (record.prefs?.gpaRule ?? 'auto');
+  const prefs: Prefs = {
+    ...defaultPrefs(),
+    ...record.prefs,
+    gpaRule: migratedRule,
+    noticeChannels: normalizeNoticeChannels(record.prefs?.noticeChannels),
+  };
+  return { ...blankSaved(), ...rest, term, termSyncedAt, prefs,
     termStarts: { ...(termStart ? { [term]: termStart } : {}), ...record.termStarts }, sync,
     // F-3：已持久化的个人课表修改与撤销快照在加载时清洗，备份导出与撤销都读取清洗后的记录
     overlay: cleanSavedOverlay(record.overlay ?? blankSaved().overlay),

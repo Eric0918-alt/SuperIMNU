@@ -87,7 +87,8 @@ final class HTTPTests: XCTestCase {
                        "https://api.github.com@example.invalid", "ftp://api.github.com"] {
             XCTAssertThrowsError(try WireRequest(["method": "GET", "url": denied, "headers": [[String]](), "timeoutMs": 1]))
         }
-        for allowed in ["https://auth.imnu.edu.cn", "https://jwxt.imnu.edu.cn", "https://api.github.com",
+        for allowed in ["https://auth.imnu.edu.cn", "https://jwxt.imnu.edu.cn", "https://cs.imnu.edu.cn",
+                        "https://zq.imnu.edu.cn", "https://web.archive.org", "https://api.github.com",
                         "https://imnu.edu.cn", "https://release-assets.githubusercontent.com"] {
             XCTAssertNoThrow(try WireRequest(["method": "HEAD", "url": allowed, "headers": [[String]](), "timeoutMs": 1]))
         }

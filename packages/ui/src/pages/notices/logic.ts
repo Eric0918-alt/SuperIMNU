@@ -1,16 +1,58 @@
-// 通知页纯逻辑：筛选、时间文案、来源标签、频道增删排序（保序，对照 ui-B6）、频道分组搜索、附件类型、部分成功判断。
-import type { NoticeItem, NoticeSource, Subscription } from '../../types.ts';
+// 通知页纯逻辑：站点分组、单栏目筛选（含官网在榜 / 已下架 / 未读 / 订阅命中）、按时间正序/倒序排序、时间文案、来源/栏目短名、频道增删排序、附件类型、部分成功判断。
+import type { NoticeChannelInfo, NoticeItem, NoticeSource, Subscription } from '../../types.ts';
 import { addDays } from '../../app/time.ts';
 
-export type Filter = 'all' | 'unread' | 'matched' | `src:${string}`;
-export interface Channel { id: NoticeSource; name: string; group: string }
+export type Filter = 'all' | 'listed' | 'delisted' | 'unread' | 'matched' | `src:${string}`;
+export type SortDir = 'desc' | 'asc';
+export type Channel = NoticeChannelInfo;
+
+export interface SiteGroup {
+  siteId: string;
+  siteName: string;
+  category: string;
+  channels: Channel[];
+}
 
 export function applyFilter(items: NoticeItem[], f: Filter): NoticeItem[] {
   if (f === 'all') return items;
+  if (f === 'listed') return items.filter(n => n.listed !== false);
+  if (f === 'delisted') return items.filter(n => n.listed === false);
   if (f === 'unread') return items.filter(n => !n.read);
   if (f === 'matched') return items.filter(n => n.matched.length > 0);
   const src = f.slice(4);
   return items.filter(n => n.source === src);
+}
+
+/** 将频道目录按官网站点聚合（保持首次出现顺序），支持按站点名/分类/栏目名过滤。 */
+export function groupSites(all: readonly Channel[], q = ''): SiteGroup[] {
+  const k = q.trim().toLowerCase();
+  const map = new Map<string, SiteGroup>();
+  for (const c of all) {
+    const siteId = c.siteId ?? (c.id === 'oa' ? 'oa' : c.group);
+    const siteName = c.siteName ?? c.group;
+    const category = c.siteCategory ?? (c.id === 'oa' ? '学校' : '学院');
+    if (k && !(siteName + ' ' + category + ' ' + c.name + ' ' + c.id).toLowerCase().includes(k)) continue;
+    let g = map.get(siteId);
+    if (!g) {
+      g = { siteId, siteName, category, channels: [] };
+      map.set(siteId, g);
+    }
+    g.channels.push(c);
+  }
+  return [...map.values()];
+}
+
+/** 按发布时间排序（desc = 最新在前，asc = 最早在前）；无日期的条目排在末尾。 */
+export function sortByTime(items: readonly NoticeItem[], dir: SortDir): NoticeItem[] {
+  const factor = dir === 'desc' ? -1 : 1;
+  return [...items].sort((a, b) => {
+    const ad = a.publishedAt ?? '', bd = b.publishedAt ?? '';
+    if (!ad && !bd) return a.id.localeCompare(b.id) * factor;
+    if (!ad) return 1;
+    if (!bd) return -1;
+    if (ad !== bd) return (ad < bd ? -1 : 1) * factor;
+    return a.id.localeCompare(b.id) * factor;
+  });
 }
 
 /** 发布时间文案：今天 → 09:00；昨天 → 昨天 09:00；今年 → 10月25日；更早 → 2025-10-25；未知 → 空。publishedAt 为上海本地时间。 */
@@ -24,6 +66,13 @@ export function timeText(publishedAt: string | null, today: string): string {
   return date;
 }
 
+/** 完整日期 YYYY-MM-DD（用于历史归档时间线展示）。 */
+export function fullDateText(publishedAt: string | null): string {
+  if (!publishedAt) return '';
+  const date = publishedAt.slice(0, 10);
+  return /^\d{4}-\d\d-\d\d$/.test(date) ? date : '';
+}
+
 /** 列表里的来源短名：校内 OA → OA；学院频道 → 名称里「·」之前的部分。 */
 export function sourceLabel(src: NoticeSource, names: ReadonlyMap<string, string>): string {
   if (src === 'oa') return 'OA';
@@ -31,7 +80,16 @@ export function sourceLabel(src: NoticeSource, names: ReadonlyMap<string, string
   return n ? n.split('·')[0]! : '学院';
 }
 
-/** 勾选/取消一个频道：取消即移除；新勾选的追加到末尾。不重排已有顺序（ui-B6：v1 保存时把用户调好的顺序重置了）。 */
+/** 栏目短名：若名称含「·」则取后面的栏目名（如「通知公告」「学院动态」），避免同一学院下多个胶囊重名。 */
+export function columnLabel(src: NoticeSource, names: ReadonlyMap<string, string>): string {
+  if (src === 'oa') return '校内通知';
+  const n = names.get(src);
+  if (!n) return '学院栏目';
+  const parts = n.split('·');
+  return parts.length > 1 && parts[1] ? parts[1] : parts[0]!;
+}
+
+/** 勾选/取消一个频道：取消即移除；新勾选的追加到末尾。不重排已有顺序（ui-B6）。 */
 export function toggleChannel(list: readonly NoticeSource[], id: NoticeSource): NoticeSource[] {
   return list.includes(id) ? list.filter(x => x !== id) : [...list, id];
 }

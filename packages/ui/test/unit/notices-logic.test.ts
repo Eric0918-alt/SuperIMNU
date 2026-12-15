@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyFilter, extOf, groupChannels, isPartial, moveChannel, scopeText, sourceLabel, timeText, toggleChannel } from '../../src/pages/notices/logic.ts';
+import { applyFilter, columnLabel, extOf, fullDateText, groupChannels, groupSites, isPartial, moveChannel, scopeText, sortByTime, sourceLabel, timeText, toggleChannel } from '../../src/pages/notices/logic.ts';
 import type { NoticeItem } from '../../src/types.ts';
 
 const n = (id: string, o: Partial<NoticeItem> = {}): NoticeItem => ({ id, source: 'oa', title: 't' + id, dept: 'd', publishedAt: null, pinned: false, url: '', read: false, matched: [], ...o });
@@ -16,13 +16,43 @@ test('ui-B6：勾选频道追加到末尾、取消只移除，用户调好的顺
   assert.deepEqual(moveChannel([...user], 'college:x', 1), [...user], '不存在不变');
 });
 
-test('筛选：全部 / 未读 / 订阅命中 / 来源', () => {
-  const xs = [n('a'), n('b', { read: true }), n('c', { matched: ['s1'], source: 'college:cs' })];
+test('筛选：全部 / 官网在榜 / 已下架 / 未读 / 订阅命中 / 来源', () => {
+  const xs = [n('a', { listed: true }), n('b', { read: true, listed: false }), n('c', { matched: ['s1'], source: 'college:cs', listed: true })];
   assert.deepEqual(applyFilter(xs, 'all').map(x => x.id), ['a', 'b', 'c']);
+  assert.deepEqual(applyFilter(xs, 'listed').map(x => x.id), ['a', 'c']);
+  assert.deepEqual(applyFilter(xs, 'delisted').map(x => x.id), ['b']);
   assert.deepEqual(applyFilter(xs, 'unread').map(x => x.id), ['a', 'c']);
   assert.deepEqual(applyFilter(xs, 'matched').map(x => x.id), ['c']);
   assert.deepEqual(applyFilter(xs, 'src:college:cs').map(x => x.id), ['c']);
   assert.deepEqual(applyFilter(xs, 'src:oa').map(x => x.id), ['a', 'b']);
+});
+
+test('按站点分组与关键字筛选', () => {
+  const list = [
+    { id: 'college:cs-tzgg' as const, name: '计算机科学技术学院·通知公告', group: '计算机科学技术学院', siteId: 'cs', siteName: '计算机科学技术学院', siteCategory: '学院', columnName: '通知公告' },
+    { id: 'college:cs-xydt' as const, name: '计算机科学技术学院·学院动态', group: '计算机科学技术学院', siteId: 'cs', siteName: '计算机科学技术学院', siteCategory: '学院', columnName: '学院动态' },
+    { id: 'college:jwc-tzgg' as const, name: '教务处·通知公告', group: '教务处', siteId: 'jwc', siteName: '教务处', siteCategory: '机关', columnName: '通知公告' },
+  ];
+  const sites = groupSites(list);
+  assert.equal(sites.length, 2);
+  assert.equal(sites[0]!.channels.length, 2);
+  assert.equal(sites[1]!.siteName, '教务处');
+  assert.deepEqual(groupSites(list, '机关').map(s => s.siteId), ['jwc']);
+});
+
+test('按发布时间正序/倒序排序（无日期放末尾）与栏目短名', () => {
+  const xs = [
+    n('a', { publishedAt: '2025-03-01T14:05:30' }),
+    n('b', { publishedAt: '2026-11-16T09:00:00' }),
+    n('c', { publishedAt: null }),
+    n('d', { publishedAt: '2026-05-06' }),
+  ];
+  assert.deepEqual(sortByTime(xs, 'desc').map(x => x.id), ['b', 'd', 'a', 'c']);
+  assert.deepEqual(sortByTime(xs, 'asc').map(x => x.id), ['a', 'd', 'b', 'c']);
+  assert.equal(fullDateText('2025-03-01T14:05:30'), '2025-03-01');
+  assert.equal(fullDateText(null), '');
+  const names = new Map([['college:cs-tzgg', '计算机科学技术学院·通知公告']]);
+  assert.equal(columnLabel('college:cs-tzgg', names), '通知公告');
 });
 
 test('发布时间文案：今天 / 昨天（跨月、跨年）/ 今年 / 往年 / 缺失与非法', () => {

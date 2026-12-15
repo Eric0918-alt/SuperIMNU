@@ -1,17 +1,20 @@
 import { canonicalNoticeRules, subscriptionKey } from './subscriptions.ts';
 import { flatMap, fromEntries, settleAll } from '../compat.ts';
-import type { NoticeChannel, NoticeDetail, NoticeItem, NoticeMatch, NoticeQuery, NoticeSource, Subscription, SuperJLU } from '../api.ts';
+import type { BackfillOptions, BackfillProgress, NoticeChannel, NoticeDetail, NoticeItem, NoticeMatch, NoticeQuery, NoticeSource, Subscription, SuperJLU } from '../api.ts';
 import type { HostBridge } from '../host.ts';
 import { NetworkError, ParseError, SessionExpiredError } from '../internal.ts';
 import type { Clock, Persist, Response, SchoolClient } from '../internal.ts';
 import { anonymousGet, decodeBase64, encodeBase64 } from '../network/public-http.ts';
 import { cleanHtml, httpUrl, imageLinks, legacyAttachment, mergeAttachments } from './article.ts';
 import type { Article, Attachment } from './article.ts';
-import { collegeChannels, parseCollegeDetail, parseCollegeList, restoreCollegeIdentity } from './college.ts';
+import { collegeChannels, extractBodaNumericId, extractSiteMaxArticleId, parseBodaPager, parseCollegeDetail, parseCollegeList, restoreCollegeIdentity } from './college.ts';
+import { DEFAULT_NOTICE_CHANNELS } from './catalog.ts';
 import { canonicalChannel, noticeCatalog, noticeChannels, noticeMatchesText, noticeSource, oaChannel } from './channels.ts';
+import { buildCandidateIds, cutoffDateForRange, detectStride, rawWaybackUrl, scanBodaHistory, scanWaybackSupplement } from './history.ts';
+import type { ProbedResponse, ScanState } from './history.ts';
 import { cachedOaTime, isOaImage, OA_BASE, OA_CHANNEL, OA_LIST, oaDetailUrl, oaNeedsLogin, parseOaDetail, parseOaList,
   safeOaAttachment, safeOaUrl, shanghaiTime } from './oa.ts';
-import { upgradeSchoolUrl } from '../allowlist.ts';
+import { isSchoolHost, upgradeSchoolUrl } from '../allowlist.ts';
 import { portableGbDecoder } from '../net/response.ts';
 import type { TransportOptions } from '../net/transport.ts';
 
@@ -24,7 +27,6 @@ interface Context {
   readCache?: () => NoticeCache;
   subscriptionId?: () => string;
   commitCache?: (reduce: NoticeReduction, removedId?: string) => Promise<void>;
-
 }
 
 export interface NoticeCache {
@@ -36,11 +38,13 @@ export interface NoticeCache {
   nextSubscription: number;
   oaMembership?: Record<string, string[]>;
   oaNames?: Record<string, string>;
-  /** 各 OA 栏目「加载更多」已经翻到的页（随缓存保存：重开 App 后从这里接着翻；刷新后回到刷新读到的页）与来源是否还有下一页。 */
+  /** 各 OA 栏目「加载更多」已经翻到的页（随缓存保存）与来源是否还有下一页。 */
   oaPages?: Record<string, OaPage>;
   seen?: Partial<Record<NoticeChannel, string[]>>;
   matches?: NoticeMatch[];
   claimed?: Record<string, string[]>;
+  /** 各学院栏目的历史回溯进度（暂停或重开 App 后可续扫）。 */
+  scans?: Partial<Record<NoticeSource, ScanState>>;
 }
 
 export type NoticeReduction = (latest: NoticeCache) => NoticeCache;
@@ -64,14 +68,32 @@ interface LegacyOa {
 const cacheKey = 'notices';
 const OA_DETAIL_VERSION = 2;
 const COLLEGE_MAX_BYTES = 2_000_000;
-/** 「加载更多」一次最多翻的页数：读到的页全是已缓存条目时在本次接着往后翻，翻到这么多页为止（R13-UI2）。 */
 const MORE_LIMIT = 10;
 const oaOrigin = new URL(OA_BASE).origin;
 const referer = { Referer: OA_BASE };
-const accept: [string, string][] = [['Accept', 'text/html,image/*,*/*'], ['Accept-Language', 'zh-CN,zh;q=0.9']];
+const accept: [string, string][] = [
+  ['Accept', 'text/html,application/xhtml+xml,image/*,*/*'],
+  ['Accept-Language', 'zh-CN,zh;q=0.9'],
+  ['User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) SuperIMNU/1.0'],
+];
 const descending = (a: string, b: string) => a === b ? 0 : a > b ? -1 : 1;
 const articleKey = (item: NoticeItem) => restoreCollegeIdentity(item).id;
 const isOa = (channel: string) => channel === 'oa' || /^oa:\d+$/.test(channel);
+
+export function scanStateToProgress(scan: ScanState, running = false): BackfillProgress {
+  return {
+    channel: scan.channel,
+    running,
+    range: scan.range,
+    scanned: scan.scanned,
+    total: scan.total,
+    found: scan.found,
+    liveCount: scan.liveCount,
+    delistedCount: scan.delistedCount,
+    waybackFound: scan.waybackFound ?? 0,
+    done: scan.done,
+  };
+}
 
 export function claimNoticeMatches(cache: NoticeCache, candidates: NoticeMatch[]) {
   const keys = new Map(cache.subscriptions.map(rule => [rule.id, subscriptionKey(rule)]));
@@ -141,14 +163,17 @@ function imageMime(b: Uint8Array): string {
   throw new ParseError('notice.image', '返回的内容不是支持的图片');
 }
 
+const pause = (ms: number) => ms > 0 ? new Promise<void>(resolve => setTimeout(resolve, ms)) : Promise.resolve();
+
 export function createNoticesModule(ctx: Context) {
   let cache: NoticeCache = { items: [], subscriptions: [], details: Object.create(null), pins_verified: {}, oaChannelById: {}, nextSubscription: 1 };
   let load: Promise<void> | undefined;
   let lastSave = Promise.resolve();
   let watching: Promise<NoticeMatch[]> | undefined;
   let watchingChannel: NoticeChannel | undefined;
-  let refreshTask: { more: boolean; result: Promise<NoticeRefreshResult> } | undefined;
+  let refreshTask: { key: string; result: Promise<NoticeRefreshResult> } | undefined;
   const pendingDetails = new Map<string, Promise<CachedArticle>>();
+  const activeScans = new Map<NoticeSource, { controller: AbortController; progress: BackfillProgress; promise: Promise<BackfillProgress> }>();
   const imageWorkers = [Promise.resolve(), Promise.resolve(), Promise.resolve()];
   let imageRequest = 0;
 
@@ -161,11 +186,9 @@ export function createNoticesModule(ctx: Context) {
       const details: NoticeCache['details'] = Object.create(null);
       for (const old of saved.items) {
         const identity = restoreCollegeIdentity(old);
-        // Keep the public ID copied into older app-state snapshots. Match and store by stable identity.
         const item = { ...old, id: old.id.length > 1024 ? identity.id : old.id, url: identity.url };
         if (!items.get(identity.id)?.read) items.set(identity.id, item.source === 'oa' &&
           !saved.pins_verified[saved.oaChannelById?.[item.id] ?? OA_CHANNEL] ? { ...item, pinned: false } : item);
-        // Bodies under old row numbers have no trustworthy URL association.
         const article = saved.details?.[identity.id] ?? (old.id.length > 1024 ? saved.details?.[old.id] : undefined);
         if (article) details[identity.id] = item.source === 'oa'
           ? { ...article, attachments: checkedOaAttachments(article.attachments) } : article;
@@ -214,13 +237,35 @@ export function createNoticesModule(ctx: Context) {
     return html;
   }
 
+  function allowPublicRedirect(target: URL) {
+    return (u: URL) => {
+      if (u.protocol !== 'https:') return false;
+      if (u.origin === target.origin) return true;
+      if (isSchoolHost(target.hostname) && isSchoolHost(u.hostname)) return true;
+      if (target.hostname === 'web.archive.org' && u.hostname === 'web.archive.org') return true;
+      return false;
+    };
+  }
+
   async function readCollege(url: string, timeout: number) {
     ctx.requireCurrent?.();
     const target = upgradeSchoolUrl(new URL(url));
     const r = await anonymousGet(ctx.host, target.href, accept, timeout,
-      u => u.protocol === 'https:' && u.origin === target.origin, ctx.simulatorBase, COLLEGE_MAX_BYTES);
+      allowPublicRedirect(target), ctx.simulatorBase, COLLEGE_MAX_BYTES);
     requireOk(r.status);
     return r;
+  }
+
+  async function probePublicPage(url: string, timeout: number): Promise<ProbedResponse> {
+    ctx.requireCurrent?.();
+    const target = upgradeSchoolUrl(new URL(url));
+    const r = await anonymousGet(ctx.host, target.href, accept, timeout,
+      allowPublicRedirect(target), ctx.simulatorBase, COLLEGE_MAX_BYTES);
+    if (r.status >= 200 && r.status < 300) {
+      const type = r.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1];
+      return { status: r.status, html: await pageText(decodeBase64(r.body), type) };
+    }
+    return { status: r.status, html: '' };
   }
 
   function ruleHits(rule: Subscription, item: NoticeItem, channel: NoticeChannel, body: string) {
@@ -238,8 +283,6 @@ export function createNoticesModule(ctx: Context) {
     const previous = current().oaPages?.[channel];
     if (more && previous && !previous.more) return { reduce: (latest: NoticeCache) => latest, found: new Set<string>() };
     const start = more ? (previous?.page ?? 0) + 1 : 1;
-    // R13-UI2：加载更多读到的页全是已缓存的条目（刷新把游标放回前几页、学校增删让页边界移动）时不算数，本次接着往后翻，
-    // 直到取到 pages 页含新通知的页、来源到底，或一次翻满 MORE_LIMIT 页（没取到新通知也按来源保留「加载更多」）
     const cached = more && !keyword ? new Set(current().items.map(articleKey)) : undefined;
     const limit = cached ? Math.max(pages, MORE_LIMIT) : pages;
     let fresh = 0;
@@ -286,8 +329,6 @@ export function createNoticesModule(ctx: Context) {
       for (const [id, entry] of Object.entries(channelIds)) membership[id] = [...new Set([
         ...(membership[id] ?? (latest.oaChannelById[id] ? [latest.oaChannelById[id]!] : [])), entry,
       ])];
-      // 加载更多只往后走；刷新把翻页位置放回它读到的页（R13-UI2：学校增删通知会移动页边界，
-      // 留着旧的较大页码续翻会跨过还没读到的通知——之后的加载更多重读已缓存的页时由上面接着往后翻）
       const prior = latest.oaPages?.[channel], page = more ? Math.max(prior?.page ?? 0, cursor) : cursor;
       const cache = { ...latest, oaChannelById: { ...latest.oaChannelById, ...channelIds }, oaMembership: membership,
         oaNames: { ...latest.oaNames, ...names },
@@ -306,18 +347,38 @@ export function createNoticesModule(ctx: Context) {
     return cache.oaMembership?.[item.id]?.includes(id) ?? (cache.oaChannelById[item.id] ?? OA_CHANNEL) === id;
   }
 
-  function merge(cache: NoticeCache, channel: NoticeChannel, added: NoticeItem[], verified = false) {
+  function merge(cache: NoticeCache, channel: NoticeChannel, added: NoticeItem[], verified = false, markDelisted = false) {
     const old = new Map(cache.items.map(i => [articleKey(i), i]));
     const publicIds = new Set(cache.items.map(i => i.id));
     if (verified) for (const [id, item] of old) {
       if (item.source === 'oa' && item.pinned && inChannel(cache, item, channel)) old.set(id, { ...item, pinned: false });
     }
+    if (markDelisted) {
+      const liveKeys = new Set(added.map(articleKey));
+      for (const [id, item] of old) {
+        if (inChannel(cache, item, channel) && !liveKeys.has(id)) {
+          old.set(id, { ...item, listed: false });
+        }
+      }
+    }
     for (const item of added) {
-      const previous = old.get(item.id);
-      // A new numeric article can share an old public row number.
+      const key = articleKey(item);
+      const previous = old.get(key);
       const id = previous?.id ?? (publicIds.has(item.id) ? `${item.source.slice(8)}:${item.url}` : item.id);
       publicIds.add(id);
-      old.set(item.id, { ...item, id, read: previous?.read ?? false, pinned: item.pinned || (!verified && !!previous?.pinned) });
+      const listed = item.listed ?? previous?.listed;
+      const origin = item.listed === true ? 'list' : (item.origin ?? previous?.origin);
+      const archiveUrl = item.archiveUrl ?? previous?.archiveUrl;
+      old.set(key, {
+        ...item,
+        id,
+        publishedAt: item.publishedAt ?? previous?.publishedAt ?? null,
+        read: previous?.read ?? false,
+        pinned: item.pinned || (!verified && !!previous?.pinned),
+        ...(listed !== undefined && { listed }),
+        ...(origin !== undefined && { origin }),
+        ...(archiveUrl !== undefined && { archiveUrl }),
+      });
     }
     const items = [...old.values()].map(item => inChannel(cache, item, channel) ? { ...item,
       matched: matchedRules(cache, item, channel, cache.details[articleKey(item)]?.text),
@@ -329,21 +390,55 @@ export function createNoticesModule(ctx: Context) {
     if (isOa(channel)) return refreshOa(more, oaChannel(channel), pages, keyword, explicit);
     const c = collegeChannels.get(channel as NoticeSource);
     if (!c || c.parser === 'link' || more) return { reduce: (latest: NoticeCache) => latest, found: new Set<string>() };
-    const r = await readCollege(c.url, 10_000);
-    const type = r.headers.find(([k]) => k === 'content-type')?.[1];
-    const items = parseCollegeList(await pageText(decodeBase64(r.body), type), channel as NoticeSource);
-    return { reduce: (latest: NoticeCache) => merge(latest, channel, items), found: new Set(items.map(articleKey)) };
+    const r = await readCollege(c.url, 12_000);
+    const type = r.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1];
+    const html1 = await pageText(decodeBase64(r.body), type);
+    const byId = new Map<string, NoticeItem>();
+    for (const item of parseCollegeList(html1, channel as NoticeSource, c.url)) {
+      byId.set(articleKey(item), item);
+    }
+    let failure: ChannelRefresh['failure'];
+    let complete = true;
+    if (c.parser === 'boda') {
+      const pager = parseBodaPager(html1, c.url);
+      const extraUrls = pages !== undefined ? pager.pageUrls.slice(0, Math.max(0, pages - 1)) : pager.pageUrls;
+      if (pages !== undefined && extraUrls.length < pager.pageUrls.length) complete = false;
+      for (const pageUrl of extraUrls) {
+        await pause(80);
+        try {
+          const pr = await readCollege(pageUrl, 12_000);
+          const pType = pr.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1];
+          const pHtml = await pageText(decodeBase64(pr.body), pType);
+          for (const item of parseCollegeList(pHtml, channel as NoticeSource, pageUrl)) {
+            const key = articleKey(item);
+            if (!byId.has(key)) byId.set(key, item);
+          }
+        } catch (error) {
+          complete = false;
+          failure = { error };
+          break;
+        }
+      }
+    }
+    const items = [...byId.values()];
+    return {
+      reduce: (latest: NoticeCache) => merge(latest, channel, items, false, complete && items.length > 0),
+      found: new Set(items.map(articleKey)),
+      ...(failure && { failure }),
+    };
   }
 
-  async function refreshAll(more: boolean): Promise<NoticeRefreshResult> {
+  async function refreshAll(more: boolean, channel?: NoticeSource): Promise<NoticeRefreshResult> {
     await init();
-    const sources = [...new Set(ctx.noticeChannels?.() ?? ['oa' as const])];
+    const sources = channel
+      ? [channel]
+      : [...new Set(ctx.noticeChannels?.() ?? [...DEFAULT_NOTICE_CHANNELS])];
+    if (!sources.length) return { hasMore: false };
     const results = await settleAll(sources.map(source => refreshChannel(source, more)));
     const completed = flatMap(results, result => result.status === 'fulfilled' ? [result.value] : []);
     if (completed.length) await commit(latest => completed.reduce((cache, result) => result.reduce(cache), latest));
     const error = results.find(r => r.status === 'rejected');
     if (error?.status === 'rejected') throw error.reason;
-    // 学院频道没有分页；OA 栏目看保存的翻页位置
     const pages = current().oaPages;
     const hasMore = sources.some(source => isOa(source) && !!pages?.[oaChannel(source)]?.more);
     const failure = completed.find(result => result.failure)?.failure;
@@ -352,12 +447,13 @@ export function createNoticesModule(ctx: Context) {
     throw failure.error;
   }
 
-  function refresh({ more = false } = {}) {
-    if (refreshTask?.more === more) return refreshTask.result;
+  function refresh({ more = false, channel }: { more?: boolean; channel?: NoticeSource } = {}) {
+    const key = `${more ? '1' : '0'}:${channel ?? '*'}`;
+    if (refreshTask?.key === key) return refreshTask.result;
     const previous = refreshTask?.result;
-    const result = (previous ? previous.then(() => refreshAll(more), () => refreshAll(more)) : refreshAll(more))
+    const result = (previous ? previous.then(() => refreshAll(more, channel), () => refreshAll(more, channel)) : refreshAll(more, channel))
       .finally(() => { if (refreshTask?.result === result) refreshTask = undefined; });
-    refreshTask = { more, result };
+    refreshTask = { key, result };
     return result;
   }
 
@@ -390,8 +486,8 @@ export function createNoticesModule(ctx: Context) {
   async function runWatch(channel?: NoticeChannel) {
     await init();
     const subscribed = flatMap(current().subscriptions, rule => rule.channel ? [rule.channel] : rule.sources === 'all' ?
-      ctx.noticeChannels?.() ?? ['oa'] as const : rule.sources);
-    const targets = [...new Set(channel ? [channel] : subscribed.length ? subscribed : ['oa' as const])];
+      ctx.noticeChannels?.() ?? [...DEFAULT_NOTICE_CHANNELS] : rule.sources);
+    const targets = [...new Set(channel ? [channel] : subscribed.length ? subscribed : [...DEFAULT_NOTICE_CHANNELS])];
     const at = shanghaiTime(ctx.clock.now());
     let hits: NoticeMatch[] = [];
     for (const target of targets) {
@@ -432,8 +528,15 @@ export function createNoticesModule(ctx: Context) {
       const url = oaDetailUrl(item.id, channel || (current().oaChannelById[item.id] ?? OA_CHANNEL));
       found = parseOaDetail(await oaPage(url));
     } else {
-      const r = await readCollege(item.url, 15_000);
-      found = parseCollegeDetail(await pageText(decodeBase64(r.body), r.headers.find(([k]) => k === 'content-type')?.[1]), item.url);
+      try {
+        const r = await readCollege(item.url, 15_000);
+        found = parseCollegeDetail(await pageText(decodeBase64(r.body), r.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1]), item.url);
+      } catch (liveErr) {
+        if (!item.archiveUrl) throw liveErr;
+        const wbUrl = rawWaybackUrl(item.archiveUrl);
+        const r = await readCollege(wbUrl, 20_000);
+        found = parseCollegeDetail(await pageText(decodeBase64(r.body), r.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1]), wbUrl);
+      }
     }
     let detail!: CachedArticle;
     await commit(cache => {
@@ -490,6 +593,214 @@ export function createNoticesModule(ctx: Context) {
     return pending;
   }
 
+  function backfillState(channel: NoticeSource): BackfillProgress | null {
+    const active = activeScans.get(channel);
+    if (active) return { ...active.progress };
+    const saved = current().scans?.[channel];
+    return saved ? scanStateToProgress(saved, false) : null;
+  }
+
+  function cancelBackfill(channel?: NoticeSource) {
+    if (channel) {
+      activeScans.get(channel)?.controller.abort();
+    } else {
+      for (const entry of activeScans.values()) entry.controller.abort();
+    }
+  }
+
+  function backfill(channel: NoticeSource, opts: BackfillOptions = {}): Promise<BackfillProgress> {
+    const existing = activeScans.get(channel);
+    if (existing) return existing.promise;
+
+    const range = opts.range ?? 'all';
+    const resume = opts.resume ?? true;
+    const includeWayback = opts.includeWayback ?? false;
+    const ratePerSecond = opts.ratePerSecond ?? 2;
+    const controller = new AbortController();
+
+    const initialProgress: BackfillProgress = {
+      channel, running: true, range, scanned: 0, total: 0, found: 0, waybackFound: 0,
+      waybackStatus: includeWayback ? 'idle' : undefined, done: false,
+    };
+
+    const run = (async (): Promise<BackfillProgress> => {
+      await init();
+      const c = collegeChannels.get(channel);
+      if (!c || c.parser !== 'boda' || !c.columnId) {
+        throw new ParseError('notices.backfill', '该栏目暂不支持历史编号回溯');
+      }
+      const origin = new URL(c.url).origin;
+      const columnId = c.columnId;
+      const now = ctx.clock.now();
+
+      // 回溯前先同步该栏目当前官网在榜列表：确保在榜文章全部标为 listed=true 且不重复探测，杜绝把在榜文章误标「已下架」
+      const liveIds = new Set<number>();
+      try {
+        const listRes = await refreshChannel(channel, false);
+        await commit(listRes.reduce);
+        for (const item of current().items) {
+          if (item.source === channel && item.listed !== false) {
+            const parsed = extractBodaNumericId(item);
+            if (parsed && parsed.columnId === columnId) liveIds.add(parsed.articleId);
+          }
+        }
+      } catch {
+        // 列表页临时失败不阻断回溯，仍用已有缓存中 listed===true 的集合校对
+        for (const item of current().items) {
+          if (item.source === channel && item.listed === true) {
+            const parsed = extractBodaNumericId(item);
+            if (parsed && parsed.columnId === columnId) liveIds.add(parsed.articleId);
+          }
+        }
+      }
+
+      const channelItems = current().items.filter(i => i.source === channel);
+      const knownIds = new Set<number>(liveIds);
+      let maxKnown = 0;
+      for (const it of channelItems) {
+        const parsed = extractBodaNumericId(it);
+        if (parsed && parsed.columnId === columnId) {
+          knownIds.add(parsed.articleId);
+          if (parsed.articleId > maxKnown) maxKnown = parsed.articleId;
+        }
+      }
+
+      const channelStats = () => {
+        let liveCount = 0, delistedCount = 0;
+        for (const it of current().items) {
+          if (it.source !== channel) continue;
+          if (it.listed === false) delistedCount++;
+          else liveCount++;
+        }
+        return { liveCount, delistedCount };
+      };
+
+      const prior = current().scans?.[channel];
+      const canResume = resume && !!prior && !prior.done && prior.range === range;
+
+      let high = canResume ? prior.high : maxKnown;
+      let low = canResume ? prior.low : (c.strides?.length ? Math.min(...c.strides.map(s => s.low)) : 1000);
+      if (!canResume) {
+        try {
+          const homeRes = await probePublicPage(`${origin}/`, 10_000);
+          const homeMax = homeRes.html ? extractSiteMaxArticleId(homeRes.html) : null;
+          if (homeMax && homeMax > high) high = homeMax;
+        } catch {
+          // 首页失败不阻断回溯，退回已知最大 ID
+        }
+        high = high > 0 ? high + 200 : 6000;
+        if (prior?.highWaterMark && prior.highWaterMark > high) high = prior.highWaterMark;
+      }
+
+      const segments = c.strides?.length
+        ? c.strides
+        : [{ low, high, ...detectStride([...knownIds]) }];
+      const candidates = buildCandidateIds(high, low, segments);
+      const startIndex = canResume ? Math.min(prior.cursor, candidates.length) : 0;
+      let foundTotal = canResume ? prior.found : 0;
+      let waybackTotal = canResume ? (prior.waybackFound ?? 0) : 0;
+
+      const emit = (patch: Partial<BackfillProgress>) => {
+        Object.assign(initialProgress, channelStats(), patch);
+        opts.onProgress?.({ ...initialProgress });
+      };
+      emit({ total: candidates.length, scanned: startIndex, found: foundTotal, waybackFound: waybackTotal });
+
+      const saveScan = async (cursor: number, scanned: number, done: boolean) => {
+        const stats = channelStats();
+        const state: ScanState = {
+          channel, range, high, low, cursor, total: candidates.length, scanned,
+          found: foundTotal, liveCount: stats.liveCount, delistedCount: stats.delistedCount,
+          waybackFound: waybackTotal, done,
+          updatedAt: shanghaiTime(ctx.clock.now()),
+          highWaterMark: Math.max(high, prior?.highWaterMark ?? 0),
+        };
+        await commit(latest => ({ ...latest, scans: { ...latest.scans, [channel]: state } }));
+      };
+
+      const saveFound = async (item: NoticeItem, article?: Article) => {
+        const key = articleKey(item);
+        const parsed = extractBodaNumericId(item);
+        if (parsed) knownIds.add(parsed.articleId);
+        await commit(latest => {
+          const merged = merge(latest, channel, [item]);
+          if (!article || (!article.html && !article.text && !article.attachments.length)) return merged;
+          const prev = merged.details[key];
+          const nextDetail: CachedArticle = {
+            html: article.html || prev?.html || '',
+            text: article.text || prev?.text || '',
+            images: article.html ? article.images : prev?.images ?? [],
+            attachments: mergeAttachments(article.attachments, prev?.attachments ?? []),
+          };
+          return {
+            ...merged,
+            details: { ...merged.details, [key]: nextDetail },
+            items: merged.items.map(entry => articleKey(entry) !== key ? entry : {
+              ...entry, matched: matchedRules(merged, entry, channel, nextDetail.text),
+            }),
+          };
+        });
+      };
+
+      const res = await scanBodaHistory({
+        channel,
+        channelName: c.name,
+        origin,
+        columnId,
+        candidates,
+        startIndex,
+        knownIds,
+        liveIds,
+        cutoffDate: cutoffDateForRange(range, now),
+        ratePerSecond,
+        signal: controller.signal,
+        fetchPage: url => probePublicPage(url, 12_000),
+        async onFound({ item, article }) {
+          foundTotal++;
+          await saveFound(item, article);
+        },
+        async onProgress({ cursor, scanned, done }) {
+          emit({ scanned, found: foundTotal, done });
+          await saveScan(cursor, scanned, done);
+        },
+      });
+
+      if (includeWayback && !controller.signal.aborted) {
+        emit({ waybackStatus: 'running' });
+        const wb = await scanWaybackSupplement({
+          channel,
+          channelName: c.name,
+          listUrl: c.url,
+          columnId,
+          knownIds,
+          ratePerSecond,
+          signal: controller.signal,
+          fetchUrl: url => probePublicPage(url, 15_000),
+          async onFound({ item, article }) {
+            waybackTotal++;
+            await saveFound(item, article);
+            emit({ waybackFound: waybackTotal });
+          },
+        });
+        emit({ waybackStatus: wb.status, waybackFound: waybackTotal });
+        await saveScan(res.cursor, res.scanned, res.done);
+      }
+
+      emit({ running: false, scanned: res.scanned, found: foundTotal, waybackFound: waybackTotal, done: res.done });
+      return { ...initialProgress };
+    })().catch(error => {
+      initialProgress.running = false;
+      initialProgress.error = error instanceof Error ? error.message : String(error);
+      opts.onProgress?.({ ...initialProgress });
+      throw error;
+    }).finally(() => {
+      if (activeScans.get(channel)?.controller === controller) activeScans.delete(channel);
+    });
+
+    activeScans.set(channel, { controller, progress: initialProgress, promise: run });
+    return run;
+  }
+
   const module = {
     refresh, list, watch,
     async matches(since = '') { await init(); return (current().matches ?? []).filter(item => item.matchedAt > since); },
@@ -503,6 +814,11 @@ export function createNoticesModule(ctx: Context) {
     markRead(id) {
       if (!current().items.some(i => i.id === id && !i.read)) return;
       void commit(cache => ({ ...cache, items: cache.items.map(i => i.id === id ? { ...i, read: true } : i) })).catch(() => {});
+    },
+    markAllRead(channel) {
+      const target = (i: NoticeItem) => !i.read && (!channel || i.source === channel);
+      if (!current().items.some(target)) return;
+      void commit(cache => ({ ...cache, items: cache.items.map(i => target(i) ? { ...i, read: true } : i) })).catch(() => {});
     },
     async subscribe(value, sources = 'all', options) {
       const keywords = [...new Set((options?.keywords ?? [value]).map(text => text.trim()).filter(Boolean))];
@@ -531,6 +847,9 @@ export function createNoticesModule(ctx: Context) {
         items: cache.items.map(i => i.matched.includes(id) ? { ...i, matched: i.matched.filter(x => x !== id) } : i) }), id);
     },
     channels: noticeChannels,
+    backfill,
+    cancelBackfill,
+    backfillState,
   } satisfies SuperJLU['notices'];
 
   return Object.assign(module, {

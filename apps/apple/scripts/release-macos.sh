@@ -48,7 +48,11 @@ ditto "$work/DerivedData/Build/Products/Release/SuperIMNU.app" "$app"
 "$apple/scripts/verify-release-assets.sh" "$app"
 
 if [[ "$ad_hoc" == true ]]; then
-  codesign --force --deep --sign - "$app"
+  local_id="${SUPERIMNU_SIGN_IDENTITY:-}"
+  if [[ -z "$local_id" ]] && security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"SuperIMNU Local Sign"'; then
+    local_id="SuperIMNU Local Sign"
+  fi
+  codesign --force --deep --sign "${local_id:--}" "$app"
 else
   codesign --force --options runtime --timestamp --sign "$identity" \
     --entitlements "$apple/Config/DeveloperID.entitlements" "$app" 2>&1 | signing_output

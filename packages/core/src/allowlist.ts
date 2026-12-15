@@ -4,6 +4,7 @@ import { NetworkError } from './internal.ts';
 // A wildcard matches subdomains only. Native generators also add their debug loopback rule.
 export const HOST_ALLOWLIST = [
   'imnu.edu.cn', '*.imnu.edu.cn',
+  'web.archive.org',
   'api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com',
 ] as const;
 

@@ -8,22 +8,23 @@ import { addDays, localISO, mondayOf } from '../timetable/time.ts';
 import { courses, grades, exams, gpaItems, plan, groups } from './data.ts';
 
 const notices = [
-  ['demo-library', '图书馆秋季开放时间调整', '图书馆', '主馆周一至周日 07:30 至 22:00 开放。', true],
-  ['demo-electives', '本科生公共选修课补选通知', '教务处', '请在本周五前核对选课名单，并及时查看更新后的课表。', false],
-  ['demo-workshop', '计算机学院开放实验室活动', '计算机学院', '本周六在实验中心举办实验室参观与项目交流活动。', false],
+  ['demo-cs-1', 'college:cs-tzgg', '计算机科学技术学院关于开展2026年度研究生中期考核的通知', '计算机科学技术学院·通知公告', '请相关研究生按时在研究生管理信息系统提交中期考核材料。', true, true, 'list'],
+  ['demo-cs-2', 'college:cs-tzgg', '计算机科学技术学院2026年度国家奖学金评审结果公示', '计算机科学技术学院·通知公告', '公示期已结束，本条目来自本地归档与历史编号回溯，仍可查看完整正文。', false, false, 'scan'],
+  ['demo-cs-3', 'college:cs-xydt', '我院学子在第十九届中国大学生计算机设计大赛中斩获佳绩', '计算机科学技术学院·学院动态', '我院多支参赛队伍获省级一等奖并晋级国赛。', false, true, 'list'],
 ] as const;
 
 export function createDemo(now: Date, prefs: Prefs): { state: SavedState; details: Map<string, NoticeDetail> } {
   const stamp = localISO(now), today = stamp.slice(0, 10);
   const start = addDays(mondayOf(today), -42);
   const year = Number(start.slice(0, 4)), term = `${year}-${year + 1}-1`;
-  const details = new Map<string, NoticeDetail>(notices.map(([id, title, dept, text, pinned], i) => [id, {
-    id, title, dept, source: 'oa', publishedAt: addDays(today, -i) + 'T09:00:00', pinned, url: '', read: false, matched: [],
+  const details = new Map<string, NoticeDetail>(notices.map(([id, source, title, dept, text, pinned, listed, origin], i) => [id, {
+    id, title, dept, source, publishedAt: addDays(today, -i * 5) + 'T09:00:00', pinned, url: '', read: false, matched: [],
+    listed, origin,
     text, html: '<p>' + text + '</p>', attachments: [], images: [],
   }]));
-  const state = blankSaved({ ...prefs, cohort: 2024 });
+  const state = blankSaved({ ...prefs, cohort: 2024, major: '计算机科学与技术' });
   state.term = term;
-  state.account = { username: 'demo', name: '演示账号', studentId: '2024000001' };
+  state.account = { username: 'demo', name: '演示账号', studentId: '2024000001', college: '计算机科学技术学院', major: '计算机科学与技术', cohort: 2024 };
   state.schoolCalendar = { termId: term, termName: term, termStart: start, weeks: 20, source: 'school' };
   state.schoolSlots = courses.map(([name, teacher, place, weekday, from, to, weeks]) =>
     slotFrom({ name, teacher, place, weekday, periods: [from, to], weeks: parseWeeks(weeks), source: 'school' }));

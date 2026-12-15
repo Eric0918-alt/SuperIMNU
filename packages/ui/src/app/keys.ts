@@ -13,7 +13,7 @@ export function registerKeys(tab: TabId, h: Handler): () => void {
   return () => { set.delete(h); };
 }
 /** 侧边栏顺序：⌘/Ctrl + 1…7 */
-export const SHORTCUT_ORDER: TabId[] = ['schedule', 'grades', 'exams', 'more'];
+export const SHORTCUT_ORDER: TabId[] = ['schedule', 'grades', 'exams', 'notices', 'more'];
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 export async function runCommand(name: string) {
@@ -29,7 +29,7 @@ export function startKeys(isMac: boolean) {
     if (e.defaultPrevented || e.isComposing) return;
     const mod = isMac ? e.metaKey : e.ctrlKey;
     if (e.key === 'Escape') { if (closeTop()) e.preventDefault(); return; }
-    if (mod && !e.shiftKey && !e.altKey && /^[1-4]$/.test(e.key)) { e.preventDefault(); goTab(SHORTCUT_ORDER[+e.key - 1]!); return; }
+    if (mod && !e.shiftKey && !e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); goTab(SHORTCUT_ORDER[+e.key - 1]!); return; }
     if (mod && (e.key === 'r' || e.key === 'R') && !e.shiftKey) { e.preventDefault(); void runCommand('sync'); return; }
     if (mod && e.key === ',') { e.preventDefault(); goTab('more'); return; }
     if ((mod && e.key === '[') || (e.altKey && e.key === 'ArrowLeft')) { if (!anyOverlay() && navBackFn()) e.preventDefault(); return; }

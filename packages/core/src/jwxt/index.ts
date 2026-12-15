@@ -154,6 +154,8 @@ import {
   parseImnuGradeRows,
   parseImnuScheduleHtmlParams,
   parseImnuScheduleRows,
+  parseImnuStudentProfile,
+  type ImnuStudentProfile,
 } from './imnu.ts';
 
 export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: Clock, cached: { term?: string; requestedTerm?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<TermSelection>) => Promise<TermSelection> } = {}) {
@@ -164,7 +166,39 @@ export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: 
     'X-Requested-With': 'XMLHttpRequest',
     Referer: PORTAL,
   };
-  let student: { studentId?: string; name?: string } = { studentId: cached.studentId };
+  let student: ImnuStudentProfile = { studentId: cached.studentId };
+  function mergeStudent(profile: ImnuStudentProfile) {
+    student = {
+      ...student,
+      ...(profile.studentId ? { studentId: profile.studentId } : {}),
+      ...(profile.name ? { name: profile.name } : {}),
+      ...(profile.college ? { college: profile.college } : {}),
+      ...(profile.major ? { major: profile.major } : {}),
+      ...(profile.cohort !== undefined ? { cohort: profile.cohort } : {}),
+      ...(profile.className ? { className: profile.className } : {}),
+    };
+  }
+
+  let profileRequest: Promise<void> | undefined;
+  function loadProfile(owner: ModuleId): Promise<void> {
+    if (student.major && student.cohort !== undefined) return Promise.resolve();
+    return profileRequest ??= (async () => {
+      const endpoints = ['/admin/xsd/xsjbxx/xskp', '/admin/xsd/xsdcjcx/qbcjcx'];
+      for (const path of endpoints) {
+        if (student.major && student.cohort !== undefined) break;
+        try {
+          calls[owner] = (calls[owner] ?? 0) + 1;
+          const res = await client.request('GET', IEDU_ORIGIN + path, {
+            headers: { Accept: 'text/html,application/json,*/*;q=0.8', Referer: PORTAL },
+            site: 'jwxt',
+          });
+          mergeStudent(parseImnuStudentProfile(res.text()));
+        } catch {
+          // 学籍辅助采集失败不阻塞课表与成绩主同步流程
+        }
+      }
+    })();
+  }
 
   async function getJson<T>(owner: ModuleId, pathWithQuery: string): Promise<T> {
     calls[owner] = (calls[owner] ?? 0) + 1;
@@ -240,6 +274,7 @@ export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: 
         totalPages = Number(res?.totalPages || 1);
         page++;
       } while (page <= totalPages && page <= 20);
+      await loadProfile('grades');
       return parseImnuGradeRows(all);
     })();
   }
@@ -269,8 +304,10 @@ export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: 
         `${IEDU_ORIGIN}/admin/xsd/pkgl/xskb/queryKbForXsd?xnxq=${encodeURIComponent(xnxq)}`,
         { headers: { Accept: 'text/html,*/*;q=0.8', Referer: PORTAL }, site: 'jwxt' },
       );
-      const { xhid, xqdm, studentName } = parseImnuScheduleHtmlParams(htmlRes.text());
-      if (studentName) student = { ...student, name: studentName };
+      const html = htmlRes.text();
+      mergeStudent(parseImnuStudentProfile(html));
+      const { xhid, xqdm, studentName } = parseImnuScheduleHtmlParams(html);
+      if (studentName) mergeStudent({ name: studentName });
       if (!xhid) throw new ParseError('schedule', '未能从教务课表页获取学生标识（xhid）');
       const data = await getJson<unknown>(
         'schedule',

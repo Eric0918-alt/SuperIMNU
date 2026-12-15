@@ -5,6 +5,7 @@ import { toast, errorText } from '../../app/toast.ts';
 import type { GpaRuleId, Grade, GradeTotals, Prefs, Scheme } from '../../types.ts';
 import { Badge, Button, Icon, Segmented, Spinner, Switch, TextField, confirmDialog, openSheet } from '../../components/index.ts';
 import { REASON, autoRule, cohortText, delta, excludedGroups, fmtGpa, fmtPoint, fmtScore, ruleDiff, ruleState, schemeNameError, termLabel, type Preview, type RuleState } from './logic.ts';
+import { IMNU_CS_MAJORS, imnuCsDegreeRequirement, imnuCsTier, isImnuCsMajor } from '../../../../core/src/grades/index.ts';
 import { editing, termOf, RULE_SHORT } from './store.ts';
 const app = () => ctx.app;
 
@@ -25,8 +26,11 @@ function RuleSheet() {
   const states = Object.fromEntries(infos.map(i => [i.id, ruleState(i, st.grades, pointOf)])) as Record<GpaRuleId, RuleState>;
   const pref = st.prefs.gpaRule;
   const [cohort, setCohort] = useState(st.prefs.cohort === null ? '' : String(st.prefs.cohort));
+  const [major, setMajor] = useState(st.prefs.major ?? st.account?.major ?? '');
   const [cErr, setCErr] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const currentMajor = st.prefs.major ?? st.account?.major ?? null;
+  const autoTarget = autoRule(infos, states, st.prefs.cohort, currentMajor);
   const enabled = infos.filter(i => states[i.id] !== 'disabled').map(i => i.id);
   const others = enabled.filter(id => id !== eff);
   const [other, setOther] = useState<GpaRuleId | undefined>(others[0]);
@@ -40,8 +44,22 @@ function RuleSheet() {
   const saveCohort = async (v: number | null) => {
     if (v !== null && (!Number.isInteger(v) || v < 1900 || v > 2099)) { setCErr('请填写四位入学年份，例如 2024'); return; }
     setCErr(undefined); setBusy(true);
-    try { await a.settings.set('cohort', v); const now = state.value.prefs.cohort; setCohort(now === null ? '' : String(now)); toast(v === null ? (now === null ? '学号里看不出入学年级，请手动填写' : '已按学号推断为 ' + now + ' 级') : '入学年级已设为 ' + v + ' 级', { kind: v === null && now === null ? 'info' : 'ok' }); }
-    catch (e) { setCErr(errorText(e)); } finally { setBusy(false); }
+    try {
+      await a.settings.set('cohort', v);
+      const now = state.value.prefs.cohort;
+      setCohort(now === null ? '' : String(now));
+      toast(v === null ? (now === null ? '未能从教务或学号推断年级，请手动填写' : '已按教务/学号恢复为 ' + now + ' 级') : '入学年级已设为 ' + v + ' 级', { kind: v === null && now === null ? 'info' : 'ok' });
+    } catch (e) { setCErr(errorText(e)); } finally { setBusy(false); }
+  };
+  const saveMajor = async (v: string | null) => {
+    setBusy(true);
+    try {
+      const cleaned = v?.trim() || null;
+      await a.settings.set('major', cleaned);
+      const now = state.value.prefs.major ?? state.value.account?.major ?? '';
+      setMajor(now);
+      toast(cleaned === null ? (now ? '已恢复教务识别专业：' + now : '已清除手动专业设置') : '专业已设为「' + cleaned + '」', { kind: 'ok' });
+    } catch (e) { toast(errorText(e), { kind: 'error' }); } finally { setBusy(false); }
   };
   const rows = infos.map(i => {
     let t: GradeTotals | null = null;
@@ -58,21 +76,72 @@ function RuleSheet() {
     <div class="gr-rule-sheet">
       <fieldset class="gr-rules">
         <legend class="t-footnote ink2">计算平均学分绩点时使用</legend>
+        <label class="gr-rule">
+          <input type="radio" name="gpa-rule" value="auto" checked={pref === 'auto'} onChange={() => void setRule('auto')} aria-describedby="gr-rule-d-auto" />
+          <span class="gr-rule-body" id="gr-rule-d-auto">
+            <span class="gr-rule-name">自动（按教务专业与年级）<Badge tone="ok">推荐</Badge></span>
+            <span class="t-footnote ink2">
+              {currentMajor
+                ? `当前学籍：${currentMajor}${st.prefs.cohort ? ' · ' + st.prefs.cohort + ' 级' : ''} → 自动使用「${RULE_SHORT[autoTarget]}」`
+                : `未获取到专业信息${st.prefs.cohort ? '（' + st.prefs.cohort + ' 级）' : ''} → 自动使用「${RULE_SHORT[autoTarget]}」`}
+            </span>
+          </span>
+        </label>
         {infos.map(i => {
           const s = states[i.id], b = STATE_BADGE[s], c = cohortText(i.cohorts);
           return (
             <label class={'gr-rule' + (s === 'disabled' ? ' disabled' : '')} key={i.id}>
-              <input type="radio" name="gpa-rule" value={i.id} checked={eff === i.id} disabled={s === 'disabled' && pref !== i.id} onChange={() => void setRule(i.id)} aria-describedby={'gr-rule-d-' + i.id} />
+              <input type="radio" name="gpa-rule" value={i.id} checked={pref === i.id} disabled={s === 'disabled' && pref !== i.id} onChange={() => void setRule(i.id)} aria-describedby={'gr-rule-d-' + i.id} />
               <span class="gr-rule-body" id={'gr-rule-d-' + i.id}>
                 <span class="gr-rule-name">{i.label}<Badge tone={b.tone}>{b.text}</Badge></span>
                 <span class="t-footnote ink2">{i.summary}</span>
-                {c && <span class="t-caption ink3">适用：{c}</span>}
+                {i.id === 'imnu-cs' && (
+                  <span class="t-caption ink3">
+                    当前分档：{imnuCsTier(st.prefs.cohort) === '2022-2023' ? '2022–2023 级（4.5 阶梯制，必修学位线 ≥ 1.9）' : '2024–2025 级（5.0 线性制，必修学位线 ≥ 2.3）'}
+                  </span>
+                )}
+                {c && i.id !== 'imnu-cs' && <span class="t-caption ink3">适用：{c}</span>}
                 {i.source && <span class="t-caption ink3">出处：{i.source}</span>}
               </span>
             </label>
           );
         })}
       </fieldset>
+
+      <section class="gr-profile" aria-labelledby="gr-profile-h">
+        <h3 id="gr-profile-h" class="t-subhead">专业与入学年级</h3>
+        <p class="t-footnote ink2">
+          {st.account?.major || st.account?.cohort
+            ? `教务同步学籍：${[st.account.college, st.account.major, st.account.cohort ? st.account.cohort + ' 级' : ''].filter(Boolean).join(' · ')}。离线导入或需要测算其他年级时可在下方临时修改。`
+            : '登录同步教务后会自动获取专业与年级；离线导入成绩单时可在此手动设置。'}
+        </p>
+        <div class="gr-major-picks" role="group" aria-label="快捷选择计算机科学技术学院专业">
+          {IMNU_CS_MAJORS.map(m => (
+            <button key={m} type="button" class={'gr-chip' + (isImnuCsMajor(currentMajor) && currentMajor?.startsWith(m) ? ' active' : '')} disabled={busy} onClick={() => void saveMajor(m)}>
+              <span class="gr-chip-v">{m}</span>
+            </button>
+          ))}
+        </div>
+        <div class="gr-cohort">
+          <TextField label="专业名称" value={major} onInput={setMajor} placeholder="例如：计算机科学与技术" />
+          <div class="gr-cohort-act">
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void saveMajor(major || null)}>保存专业</Button>
+            {(st.prefs.major || major) && <Button size="sm" variant="plain" disabled={busy} onClick={() => void saveMajor(null)}>恢复自动</Button>}
+          </div>
+        </div>
+        <div class="gr-cohort">
+          <TextField label="入学年级（决定 2022–2023 级或 2024–2025 级计分档位）" value={cohort} onInput={v => { setCohort(v); setCErr(undefined); }} error={cErr} placeholder="例如：2024" />
+          <div class="gr-cohort-act">
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void saveCohort(cohort.trim() ? Number(cohort.trim()) : null)}>保存年级</Button>
+            <Button size="sm" variant="plain" disabled={busy} onClick={() => void saveCohort(null)}>恢复自动</Button>
+          </div>
+        </div>
+        {eff === 'imnu-cs' && (
+          <p class="t-caption ink3">
+            当前生效：计算机科学技术学院绩点计算（{imnuCsTier(st.prefs.cohort) === '2022-2023' ? '2022–2023 级' : '2024–2025 级'}，工学学士学位必修课平均学分绩点要求 ≥ {imnuCsDegreeRequirement(st.prefs.cohort).toFixed(1)}）。
+          </p>
+        )}
+      </section>
 
       {base && (base.estimatedPoints > 0 || effWarnings.length > 0) && (
         <div class="gr-rule-notes t-footnote ink2">

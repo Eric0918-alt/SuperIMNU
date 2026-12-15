@@ -87,6 +87,11 @@ html[data-form=mobile] .gr-editbar-bulk{flex-basis:100%;flex-wrap:nowrap}
 .gr-cohort{display:flex;align-items:flex-start;gap:var(--sp-2);flex-wrap:wrap}
 .gr-cohort .field{flex:1 1 220px}
 .gr-cohort-act{display:flex;gap:var(--sp-1);padding-top:22px}
+.gr-profile{display:flex;flex-direction:column;gap:var(--sp-2-5);padding:var(--sp-3);border-radius:var(--r-md);background:var(--bg-sunken)}
+.gr-major-picks{display:flex;flex-wrap:wrap;gap:var(--sp-1-5)}
+.gr-major-picks .gr-chip{min-height:30px;padding:0 var(--sp-2-5)}
+.gr-major-picks .gr-chip.active{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-ring);color:var(--accent)}
+.gr-degree-line{align-items:center}
 .gr-compare{display:flex;flex-direction:column;gap:var(--sp-2)}
 .gr-table-wrap{overflow-x:auto;border-radius:var(--r-md);border:1px solid var(--line)}
 .gr-table{width:100%;border-collapse:collapse;font-size:var(--fs-footnote)}

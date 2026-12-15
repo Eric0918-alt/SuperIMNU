@@ -48,7 +48,8 @@ export function accountLine(st: Pick<AppState, 'account' | 'session' | 'demo' | 
   if (!st.account) return st.legacyLoginNeedsConfirmation ? '已导入旧版资料，请重新登录一次以确认账号' : '登录后同步课表、成绩与考试';
   const s = st.session.jwxt;
   const label = s === 'ok' ? '教务会话有效' : s === 'expired' ? '登录已过期' : s === 'checking' ? '正在验证…' : '教务会话未验证';
-  return `${st.account.username} · ${label}`;
+  const profile = [st.account.major, st.account.cohort ? `${st.account.cohort} 级` : ''].filter(Boolean).join(' ');
+  return [st.account.username, profile, label].filter(Boolean).join(' · ');
 }
 
 /** 「数据与备份」脚注里的旧版资料提示；没有要提示的返回 undefined。

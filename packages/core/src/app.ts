@@ -1,5 +1,5 @@
 import { fromEntries, settleAll } from './compat.ts';
-import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, Prefs, Session, SessionSite, Store, SuperJLU, UserError } from './api.ts';
+import type { AppState, Calendar, CsvInputs, LoginStep, ModuleId, ModuleStatus, NoticeSource, Prefs, Session, SessionSite, Store, SuperJLU, UserError } from './api.ts';
 import type { HostBridge } from './host.ts';
 import type { Clock, Persist, Route, SchoolClient } from './internal.ts';
 import { NetworkError, ParseError, SessionExpiredError } from './internal.ts';
@@ -64,7 +64,7 @@ export interface ModuleContext {
   onCalculated(session: AcademicSession): Promise<string | void>;
 }
 type NoticesApi = Omit<SuperJLU['notices'], 'refresh'> & {
-  refresh(opts?: { more?: boolean }): Promise<NoticeRefreshResult>;
+  refresh(opts?: { more?: boolean; channel?: NoticeSource }): Promise<NoticeRefreshResult>;
 };
 export type NoticesAssembly = NoticesApi & {
   init?(): Promise<void>;
@@ -337,7 +337,8 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     const at = now();
     const normalize = (record: SavedState) => {
       const next = canonicalSavedNotices(normalizeSaved(record, at));
-      if (!next.explicitCohort) next.prefs.cohort = inferredCohort(next.account?.studentId ?? next.account?.username);
+      if (!next.explicitCohort) next.prefs.cohort = next.account?.cohort ?? inferredCohort(next.account?.studentId ?? next.account?.username);
+      if (!next.explicitMajor) next.prefs.major = next.account?.major ?? null;
       return next;
     };
     return { ...head, active: normalize(head.active),
@@ -452,7 +453,12 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
       record.edited = [...new Set([...record.edited ?? [], key])];
       if (key === 'cohort') {
         record.explicitCohort = value !== null;
-        if (!record.explicitCohort) record.prefs.cohort = inferredCohort(record.account?.studentId ?? record.account?.username);
+        if (!record.explicitCohort) record.prefs.cohort = record.account?.cohort ?? inferredCohort(record.account?.studentId ?? record.account?.username);
+      }
+      if (key === 'major') {
+        const cleaned = typeof value === 'string' ? value.trim() : '';
+        record.explicitMajor = cleaned.length > 0;
+        record.prefs.major = record.explicitMajor ? cleaned : (record.account?.major ?? null);
       }
       return record;
     }, undefined, key);
@@ -617,10 +623,26 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           (record.term !== initialTerm || selectedTerm?.term !== term.value && (selectedTerm?.order ?? 0) > order);
         const applied = batch.applyTermSync(record, term, responses, at, examsOnly, archiveOnly,
           () => !!record.termSyncedAt?.schedule && currentWeek(at.slice(0, 10), calendar(record)) !== null, errorFor);
-        const { studentId, name } = student, account = record.account;
-        if (applied && account && (studentId && account.studentId !== studentId || name && account.name !== name)) {
-          record.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
-          if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: inferredCohort(record.account.studentId ?? account.username) };
+        const { studentId, name, college, major, cohort, className } = student, account = record.account;
+        if (applied && account && (
+          studentId && account.studentId !== studentId ||
+          name && account.name !== name ||
+          college && account.college !== college ||
+          major && account.major !== major ||
+          cohort !== undefined && account.cohort !== cohort ||
+          className && account.className !== className
+        )) {
+          record.account = {
+            ...account,
+            studentId: studentId ?? account.studentId,
+            name: name ?? account.name,
+            ...(college || account.college ? { college: college ?? account.college } : {}),
+            ...(major || account.major ? { major: major ?? account.major } : {}),
+            ...(cohort !== undefined || account.cohort !== undefined ? { cohort: cohort ?? account.cohort } : {}),
+            ...(className || account.className ? { className: className ?? account.className } : {}),
+          };
+          if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: record.account.cohort ?? inferredCohort(record.account.studentId ?? account.username) };
+          if (!record.explicitMajor) record.prefs = { ...record.prefs, major: record.account.major ?? null };
         }
         result = applied ? record.sync : staleSync(requested);
         return record;
@@ -673,11 +695,26 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
           if (commitGrades) committedStatus = commitGrades(record, result as JwxtResult['grades' | 'officialGpa'], status);
           else applyResult(record, module, result);
         }
-        const { studentId, name } = student, account = record.account;
-        if (module !== 'notices' && status.status === 'ok' && account &&
-            (studentId && account.studentId !== studentId || name && account.name !== name)) {
-          record.account = { ...account, studentId: studentId ?? account.studentId, name: name ?? account.name };
-          if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: inferredCohort(record.account.studentId ?? account.username) };
+        const { studentId, name, college, major, cohort, className } = student, account = record.account;
+        if (module !== 'notices' && status.status === 'ok' && account && (
+          studentId && account.studentId !== studentId ||
+          name && account.name !== name ||
+          college && account.college !== college ||
+          major && account.major !== major ||
+          cohort !== undefined && account.cohort !== cohort ||
+          className && account.className !== className
+        )) {
+          record.account = {
+            ...account,
+            studentId: studentId ?? account.studentId,
+            name: name ?? account.name,
+            ...(college || account.college ? { college: college ?? account.college } : {}),
+            ...(major || account.major ? { major: major ?? account.major } : {}),
+            ...(cohort !== undefined || account.cohort !== undefined ? { cohort: cohort ?? account.cohort } : {}),
+            ...(className || account.className ? { className: className ?? account.className } : {}),
+          };
+          if (!record.explicitCohort) record.prefs = { ...record.prefs, cohort: record.account.cohort ?? inferredCohort(record.account.studentId ?? account.username) };
+          if (!record.explicitMajor) record.prefs = { ...record.prefs, major: record.account.major ?? null };
         }
         record.sync = { ...record.sync, [module]: committedStatus };
         return record;
@@ -1176,12 +1213,18 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     return result;
   }
 
+  function profileOf(record: Pick<AppState, 'prefs' | 'account'>) {
+    return {
+      major: record.prefs.major ?? record.account?.major ?? null,
+      college: record.account?.college ?? null,
+    };
+  }
   function calculate(grades: AppState['grades'], opts: GradeQuery) {
     const state = store.get();
     const scheme = state.schemes.find(item => item.id === opts.scheme);
     if (!scheme) throw new Error('找不到所选成绩方案');
     const { cohort, gpaRule } = state.prefs;
-    const rule = opts.rule && opts.rule !== 'auto' ? opts.rule : rules.effective(opts.rule ?? gpaRule, cohort);
+    const rule = opts.rule && opts.rule !== 'auto' ? opts.rule : rules.effective(opts.rule ?? gpaRule, cohort, profileOf(state));
     return computeGrades(grades, scheme, rule, rules, cohort, opts.terms);
   }
   const app: CoreApp = {
@@ -1312,7 +1355,10 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     schedule,
     grades: {
       rules: () => rules.info,
-      effectiveRule: () => rules.effective(source().prefs.gpaRule, source().prefs.cohort),
+      effectiveRule: () => {
+        const rec = source();
+        return rules.effective(rec.prefs.gpaRule, rec.prefs.cohort, profileOf(rec));
+      },
       pointOf: (grade, rule) => rules.pointOf(grade, rule, source().prefs.cohort),
       compute: opts => calculate(store.get().grades, opts),
       async saveScheme(input) {
@@ -1411,6 +1457,19 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         const detail = demo?.details.get(id);
         if (detail) demo!.details.set(id, { ...detail, read: true });
       },
+      markAllRead(channel) {
+        customNotices?.markAllRead?.(channel);
+        const matches = (item: AppState['notices'][number]) => !item.read && (!channel || item.source === channel);
+        const writing = editProfile(record => record.notices.some(matches)
+          ? { ...record, notices: record.notices.map(item => matches(item) ? { ...item, read: true } : item) }
+          : record);
+        void writing.catch(() => {});
+        if (demo) {
+          for (const [id, detail] of demo.details) {
+            if (!channel || detail.source === channel) demo.details.set(id, { ...detail, read: true });
+          }
+        }
+      },
       list: query => noticeAction(async () => {
         const module = await noticesModule();
         if (!demo && module.list) return module.list(query);
@@ -1433,6 +1492,31 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         await (await noticesModule()).unsubscribe(id);
       }),
       channels: () => customNotices?.channels() ?? noticeChannels(),
+      backfill: (channel, opts) => noticeAction(async () => {
+        if (demo) return { channel, running: false, range: opts?.range ?? 'all', scanned: 0, total: 0, found: 0, waybackFound: 0, done: true };
+        const mod = await noticesModule();
+        if (!mod.backfill) throw new Error('当前通知模块不支持历史回溯');
+        return mod.backfill(channel, opts);
+      }),
+      cancelBackfill(channel) {
+        if (customNotices?.cancelBackfill) { customNotices.cancelBackfill(channel); return; }
+        void noticeScope?.then(mod => mod.cancelBackfill?.(channel));
+      },
+      backfillState(channel) {
+        if (customNotices?.backfillState) return customNotices.backfillState(channel);
+        const scan = saved.noticeMeta?.scans?.[channel];
+        if (!scan) return null;
+        let liveCount = 0, delistedCount = 0;
+        for (const it of saved.notices) {
+          if (it.source !== channel) continue;
+          if (it.listed === false) delistedCount++;
+          else liveCount++;
+        }
+        return {
+          channel: scan.channel, running: false, range: scan.range, scanned: scan.scanned, total: scan.total,
+          found: scan.found, liveCount, delistedCount, waybackFound: scan.waybackFound ?? 0, done: scan.done,
+        };
+      },
     },
     plan: { courses(query) {
       const { completion, plan, schoolGrades, schoolSlots } = source();

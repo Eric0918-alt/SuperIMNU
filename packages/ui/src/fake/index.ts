@@ -17,7 +17,7 @@ export interface FakeOptions { now?: () => Date; simulatorBase?: string; seed?: 
 
 const MODULES: ModuleId[] = ['schedule', 'grades', 'exams', 'calendar', 'periods', 'officialGpa', 'completion', 'plan', 'adjustments', 'notices'];
 const DEFAULT_PREFS: Prefs = {
-  theme: 'system', route: 'direct', gpaRule: 'auto', cohort: 2024, defaultScheme: 'comprehensive', applyAdjustments: true,
+  theme: 'system', route: 'direct', gpaRule: 'auto', cohort: 2024, major: '计算机科学与技术', defaultScheme: 'comprehensive', applyAdjustments: true,
   classReminderMinutes: 15, lockscreenNextClass: false, roomFavorites: [], noticeChannels: ['oa', 'college:cs'], updateChannel: 'stable',
 };
 const err = (code: UserError['code'], message: string): UserError => ({ code, message });
@@ -120,7 +120,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   const syncedAt = '2026-10-27T07:42:00';
   const initial: AppState = {
     ready: false, demo: seed === 'demo',
-    account: seed === 'empty' ? null : { username: 'zhangsan2124', studentId: '2024010101', name: '张三' },
+    account: seed === 'empty' ? null : { username: 'zhangsan2124', studentId: '2024010101', name: '张三', college: '计算机科学技术学院', major: '计算机科学与技术', cohort: 2024 },
     savedAccounts: seed === 'empty' ? [] : ['zhangsan2124'],
     session: { jwxt: seed === 'empty' ? 'none' : seed === 'error' ? 'expired' : 'ok', vpn: 'none', checkedAt: seed === 'empty' ? null : syncedAt },
     login: { step: 'idle' }, vpnLogin: { step: 'idle' },
@@ -278,7 +278,10 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   // ---------- 成绩 ----------
   // 换算、方案、汇总直接复用真实核心的纯函数（packages/core/src/grades），FakeApp 与真实核心口径一致（jlu-new 默认停用等）。
   const rules = createGradeRules();
-  const effectiveRule = (): GpaRuleId => rules.effective(state.get().prefs.gpaRule, state.get().prefs.cohort);
+  const effectiveRule = (): GpaRuleId => {
+    const st = state.get();
+    return rules.effective(st.prefs.gpaRule, st.prefs.cohort, { major: st.prefs.major ?? st.account?.major ?? null, college: st.account?.college ?? null });
+  };
   const pointOf = (g: Grade, rule: GpaRuleId) => rules.pointOf(g, rule, state.get().prefs.cohort);
   function compute(o: { scheme: string; rule?: GpaRuleId; terms?: string[] }): GradeTotals {
     const st = state.get();
@@ -503,7 +506,8 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       async set(k, v) {
         // 与核心 setSetting 一致：入学年级校验；设为 null 表示"按学号推断"
         if (k === 'cohort' && v !== null && (!Number.isInteger(v) || Number(v) < 1900 || Number(v) > 2099)) throw new Error('请填写四位入学年份');
-        if (k === 'cohort' && v === null) { const a = state.get().account, m = /^(19\d{2}|20\d{2})\d+$/.exec(a?.studentId ?? a?.username ?? ''); v = (m ? Number(m[1]) : null) as typeof v; }
+        if (k === 'cohort' && v === null) { const a = state.get().account, m = /^(19\d{2}|20\d{2})\d+$/.exec(a?.studentId ?? a?.username ?? ''); v = (a?.cohort ?? (m ? Number(m[1]) : null)) as typeof v; }
+        if (k === 'major' && (v === null || (typeof v === 'string' && !v.trim()))) { v = (state.get().account?.major ?? null) as typeof v; }
         await B.setPref(k, v);
         if (k === 'theme') await host.prefs.set('theme', v).catch(() => {});
       },

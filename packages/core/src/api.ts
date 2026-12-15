@@ -40,7 +40,7 @@ export interface Grade {
 export type BuiltinSchemeId = 'postgraduate' | 'scholarship' | 'comprehensive';
 export interface Scheme { id: string; name: string; base: BuiltinSchemeId | null; overrides: Record<string, boolean>; builtin: boolean; }
 
-export type GpaRuleId = 'jlu-2016' | 'jlu-new' | 'reported';
+export type GpaRuleId = 'jlu-2016' | 'jlu-new' | 'reported' | 'imnu-cs';
 export interface GpaRuleInfo {
   id: GpaRuleId; label: string; summary: string;
   cohorts: { from?: number; to?: number } | null;   // 适用入学年级（含端点），null = 不按年级
@@ -77,8 +77,45 @@ export interface RoomDay { roomId: string; busy: number[]; }
 
 export type NoticeSource = 'oa' | `college:${string}`;
 export type NoticeChannel = NoticeSource | `oa:${string}`;
+export type BackfillRange = 'all' | '1y' | '2y';
+export interface BackfillProgress {
+  channel: NoticeSource;
+  running: boolean;
+  range: BackfillRange;
+  scanned: number;
+  total: number;
+  found: number;
+  liveCount?: number;
+  delistedCount?: number;
+  waybackFound: number;
+  waybackStatus?: 'idle' | 'running' | 'ok' | 'unavailable';
+  done: boolean;
+  error?: string;
+}
+export interface NoticeChannelInfo {
+  id: NoticeSource;
+  name: string;
+  group: string;
+  siteId?: string;
+  siteName?: string;
+  siteCategory?: string;
+  columnName?: string;
+}
+export interface BackfillOptions {
+  range?: BackfillRange;
+  resume?: boolean;
+  includeWayback?: boolean;
+  ratePerSecond?: number;
+  onProgress?: (progress: BackfillProgress) => void;
+}
 export interface NoticeQuery { channel: NoticeChannel; keyword?: string; refresh?: boolean; more?: boolean; pages?: number; }
-export interface NoticeItem { id: string; source: NoticeSource; title: string; dept: string; publishedAt: string | null; pinned: boolean; url: string; read: boolean; matched: string[]; }
+export interface NoticeItem {
+  id: string; source: NoticeSource; title: string; dept: string; publishedAt: string | null;
+  pinned: boolean; url: string; read: boolean; matched: string[];
+  listed?: boolean;
+  origin?: 'list' | 'scan' | 'wayback';
+  archiveUrl?: string;
+}
 export interface NoticeDetail extends NoticeItem { html: string /* 已白名单清洗 */; text: string; attachments: { name: string; url: string }[]; images: { id: string; url: string }[]; }
 export interface Subscription { id: string; keyword: string; sources: NoticeSource[] | 'all'; createdAt: string; keywords?: string[]; depts?: string[]; channel?: NoticeChannel; }
 export type NoticeMatch = NoticeItem & { ruleId: string; keywordsHit: string[]; matchedAt: string };
@@ -106,8 +143,9 @@ export type LoginStep =
 export interface Prefs {
   theme: 'system' | 'light' | 'dark';
   route: 'direct' | 'webvpn';
-  gpaRule: GpaRuleId | 'auto';            // auto = 按入学年级选
-  cohort: number | null;                  // 入学年级，默认由学号推断，可手改
+  gpaRule: GpaRuleId | 'auto';            // auto = 按教务专业与入学年级自动选择
+  cohort: number | null;                  // 入学年级，优先取教务学籍年级，兜底由学号推断，可手改
+  major?: string | null;                  // 专业名称，默认取教务学籍专业，可手改（离线导入时可用）
   defaultScheme: string;
   applyAdjustments: boolean;
   classReminderMinutes: number | null;    // null = 关
@@ -120,7 +158,7 @@ export interface Prefs {
 export interface AppState {
   ready: boolean;
   demo: boolean;
-  account: { username: string; studentId?: string; name?: string } | null;
+  account: { username: string; studentId?: string; name?: string; college?: string; major?: string; cohort?: number; className?: string } | null;
   savedAccounts: string[];
   session: { jwxt: SessionState; vpn: SessionState; checkedAt: string | null };
   login: LoginStep; vpnLogin: LoginStep;
@@ -201,16 +239,20 @@ export interface SuperJLU {
   };
   rooms: { setFavorite?(buildingId: string, favorite: boolean): Promise<void>; meta(): Promise<RoomMeta>; query(q: RoomQuery): Promise<Room[]>; search?(q: RoomSearch): Promise<RoomSearchResult>; day(date: string, buildingId: string): Promise<RoomDay[]>; };
   notices: {
-    refresh(opts?: { more?: boolean }): Promise<{ hasMore: boolean /* 来源（OA 栏目）还有下一页：「加载更多」按它决定是否保留，不按条数是否增加猜 */ }>; search(q: string): NoticeItem[];
+    refresh(opts?: { more?: boolean; channel?: NoticeSource }): Promise<{ hasMore: boolean /* 来源（OA 栏目）还有下一页：「加载更多」按它决定是否保留，不按条数是否增加猜 */ }>; search(q: string): NoticeItem[];
     detail(id: string): Promise<NoticeDetail>; image(id: string): Promise<{ mime: string; data: string }>;
     markRead(id: string): void;
+    markAllRead?(channel?: NoticeSource): void;
     subscribe(keyword: string, sources?: NoticeSource[] | 'all', options?: { keywords?: string[]; depts?: string[]; channel?: NoticeChannel }): Promise<Subscription>; unsubscribe(id: string): Promise<void>;
     list?(query: NoticeQuery): Promise<NoticeItem[]>;
     catalog?(): { id: NoticeChannel; name: string; group: string }[];
     watch?(channel?: NoticeChannel): Promise<NoticeMatch[]>;
     matches?(since?: string): Promise<NoticeMatch[]>;
     dismissStorageReset?(): Promise<void>;
-    channels(): { id: NoticeSource; name: string; group: string }[];
+    channels(): NoticeChannelInfo[];
+    backfill?(channel: NoticeSource, opts?: BackfillOptions): Promise<BackfillProgress>;
+    cancelBackfill?(channel?: NoticeSource): void;
+    backfillState?(channel: NoticeSource): BackfillProgress | null;
   };
   plan?: { courses(query?: PlanCourseQuery): PlanCourseView[] };
   academic: { recalculate(confirm: true): Promise<{ jobId: string }>; job(jobId: string): Promise<{ state: 'running' | 'done' | 'error'; progress?: number; message?: string }>; };

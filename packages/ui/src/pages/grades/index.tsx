@@ -8,7 +8,8 @@ import { toast, errorText } from '../../app/toast.ts';
 import type { PageProps } from '../../app/tabs.tsx';
 import type { GpaRuleId, Grade, GradeTotals, Scheme } from '../../types.ts';
 import { PageHeader, IconButton, Button, Card, EmptyState, Skeleton, Banner, Badge, Icon, SearchField, Spinner, confirmDialog, openMenu } from '../../components/index.ts';
-import { REASON, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, isRequired, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
+import { REASON, computeRequiredGpa, excludedGroups, filterGrades, fmtCredit, fmtGpa, fmtPoint, fmtScore, groupByTerm, isFail, isRequired, previewTotals, retakeLabel, ruleState, selectedBy, sortTerms, termLabel, type ExcludeReason, type Preview } from './logic.ts';
+import { imnuCsDegreeRequirement, imnuCsTier } from '../../../../core/src/grades/index.ts';
 import { openExcluded, openImport, openRules, openSaveScheme, setSource } from './sheets.tsx';
 import { SyncBanner } from '../_shared/SyncBanner.tsx';
 import { editing, ownerOf, query, termOf, termSel, RULE_SHORT } from './store.ts';
@@ -106,6 +107,15 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
   const exCount = x ? new Set(x.excluded.filter(e => e.reason !== 'unparseable').map(e => e.key)).size : 0;
   const wantNew = st.prefs.gpaRule === 'jlu-new' && rule !== 'jlu-new';
   const auto = st.prefs.gpaRule === 'auto';
+  const cohort = st.prefs.cohort;
+  const major = st.prefs.major ?? st.account?.major ?? null;
+  const csTier = rule === 'imnu-cs' ? imnuCsTier(cohort) : null;
+  const reqThreshold = rule === 'imnu-cs' ? imnuCsDegreeRequirement(cohort) : null;
+  const reqStats = useMemo(
+    () => (rule === 'imnu-cs' ? computeRequiredGpa(st.grades, app().grades.pointOf, 'imnu-cs') : null),
+    [rule, st.grades, cohort],
+  );
+  const reqMet = reqStats?.gpa != null && reqThreshold !== null ? reqStats.gpa >= reqThreshold : null;
   return (
     <Card class={'gr-sum' + (preview ? ' previewing' : '')} label="绩点汇总">
       <div class="gr-chips" role="group" aria-label="计算条件">
@@ -135,6 +145,21 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
         <Stat label="计入门数" value={x ? String(x.courses) : '—'} sub={gradeCount ? ' / ' + gradeCount : undefined} />
       </dl>
       <div class="gr-notes t-footnote">
+        {rule === 'imnu-cs' && csTier && (
+          <p>
+            <Icon name="info" size="sm" />
+            <span>
+              按「{csTier === '2022-2023' ? '2022–2023 级（4.5 阶梯制）' : '2024–2025 级（5.0 线性制）'}」换算
+              {major ? ' · ' + major : ''}{cohort ? ' · ' + cohort + ' 级' : '（未识别年级，默认按 2024–2025 级）'}
+            </span>
+          </p>
+        )}
+        {rule === 'imnu-cs' && reqStats?.gpa != null && reqThreshold !== null && (
+          <p class="gr-degree-line">
+            <Badge tone={reqMet ? 'ok' : 'warn'}>{reqMet ? '学位线已达标' : '低于学位线'}</Badge>
+            <span>工学学士学位参考：必修课平均学分绩点 <strong class="num">{fmtGpa(reqStats.gpa)}</strong>（要求 ≥ {reqThreshold.toFixed(1)}，共 {reqStats.courses} 门）</span>
+          </p>
+        )}
         {wantNew && <p class="gr-warn"><Icon name="alert" size="sm" />「吉大新版」细则待提供，现按「{RULE_SHORT[rule]}」计算。</p>}
         {exCount > 0 && (
           <p><button type="button" class="gr-link" onClick={() => openExcluded(x!, st.grades)}>未计入 {exCount} 门：{groups.filter(g => g.reason !== 'unparseable').map(g => ({ 'not-selected': '方案未选', 'pass-fail': '通过制', 'zero-credit': '0 学分', unparseable: '' } as Record<ExcludeReason, string>)[g.reason] + ' ' + g.keys.length).join('、')}<Icon name="chevron-right" size="sm" /></button></p>
@@ -164,7 +189,7 @@ function Row({ g, rule, reason, selected }: { g: Grade; rule: GpaRuleId; reason?
       </span>
       <span class="gr-score">
         <span class={'gr-val num' + (fail ? ' bad' : '')}>{g.scoreText || '—'}</span>
-        <span class="gr-pt t-caption num">{g.passFail ? '—' : '绩点 ' + fmtPoint(p)}{est && <abbr title="教务没有给出，按规则估算" class="gr-est">估</abbr>}</span>
+        <span class="gr-pt t-caption num">{g.passFail && p === null ? '—' : '绩点 ' + fmtPoint(p)}{est && <abbr title="教务没有给出，按规则估算" class="gr-est">估</abbr>}</span>
       </span>
     </>
   );
@@ -264,7 +289,7 @@ function Body() {
   const ed = editing.value && editing.value.owner === ownerOf(st) ? editing.value : null;
   useEffect(() => { if (editing.value && !ed) editing.value = null; });
   const scheme = currentScheme(st.schemes, st.prefs.defaultScheme);
-  const rule = useMemo(() => a.grades.effectiveRule(), [st.prefs.gpaRule, st.prefs.cohort, a]);
+  const rule = useMemo(() => a.grades.effectiveRule(), [st.prefs.gpaRule, st.prefs.cohort, st.prefs.major, st.account?.major, a]);
   const terms = useMemo(() => sortTerms(grades.map(g => g.term)), [grades]);
   const term = termOf(grades);
   // UI8-5：新数据里没有所选学期 → 回到「全部」（提交后再写回，渲染期间先用校验后的值）
@@ -273,8 +298,8 @@ function Body() {
   const totals = useMemo(() => {
     if (!grades.length) return null;
     try { return a.grades.compute({ scheme: scheme.id, rule, ...(termArg ? { terms: termArg } : {}) }); } catch { return null; }
-  }, [grades, scheme, rule, term, st.prefs.cohort]);
-  const preview = useMemo(() => (ed ? previewTotals(grades, ed.selected, rule, a.grades.pointOf, termArg) : null), [ed, grades, rule, term, st.prefs.cohort]);
+  }, [grades, scheme, rule, term, st.prefs.cohort, st.prefs.major]);
+  const preview = useMemo(() => (ed ? previewTotals(grades, ed.selected, rule, a.grades.pointOf, termArg) : null), [ed, grades, rule, term, st.prefs.cohort, st.prefs.major]);
   const q = query.value;
   const visible = useMemo(() => filterGrades(grades, term, q), [grades, term, q]);
   const x = preview ?? totals;

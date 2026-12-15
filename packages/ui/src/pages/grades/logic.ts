@@ -1,7 +1,7 @@
 // 成绩页纯逻辑：学期标签与排序、筛选分组、排除原因文案、规则状态（未核实 / 未启用）、自定义方案的
 // 即时预览汇总（与核心 computeGrades 同口径，单测做差分对照）、两种规则逐课差异。
 import type { BuiltinSchemeId, GpaRuleId, GpaRuleInfo, Grade, GradeTotals, Scheme } from '../../types.ts';
-import { natureCategory } from '../../../../core/src/grades/index.ts';
+import { isImnuCsMajor, natureCategory } from '../../../../core/src/grades/index.ts';
 
 const TERM = /^(\d{4})-(\d{4})-(\d)$/;
 const NTH = ['', '第一学期', '第二学期', '第三学期（夏季）'];
@@ -69,11 +69,13 @@ export function ruleState(info: GpaRuleInfo, grades: readonly Grade[], pointOf: 
   if (probe.length && probe.every(g => pointOf(g, info.id) === null)) return 'disabled';
   return info.verified ? 'verified' : 'unverified';
 }
-/** 「自动」会选哪条规则：与核心 cohortRule 同口径——新版启用且入学年级落在它的适用范围内才用新版，否则旧版。 */
-export function autoRule(infos: readonly GpaRuleInfo[], states: Readonly<Record<GpaRuleId, RuleState>>, cohort: number | null): GpaRuleId {
+/** 「自动」会选哪条规则：与核心 effective('auto') 同口径——专业属计算机科学技术学院四专业时用 imnu-cs，否则教务单科绩点。 */
+export function autoRule(infos: readonly GpaRuleInfo[], states: Readonly<Record<GpaRuleId, RuleState>>, cohort: number | null, major?: string | null): GpaRuleId {
+  if (infos.some(i => i.id === 'imnu-cs') && states['imnu-cs'] !== 'disabled' && isImnuCsMajor(major)) return 'imnu-cs';
   const nw = infos.find(i => i.id === 'jlu-new');
   const r = nw?.cohorts;
-  return nw && states['jlu-new'] !== 'disabled' && r && cohort !== null && cohort >= (r.from ?? -Infinity) && cohort <= (r.to ?? Infinity) ? 'jlu-new' : 'jlu-2016';
+  if (nw && states['jlu-new'] !== 'disabled' && r && cohort !== null && cohort >= (r.from ?? -Infinity) && cohort <= (r.to ?? Infinity)) return 'jlu-new';
+  return infos.some(i => i.id === 'reported') ? 'reported' : 'jlu-2016';
 }
 export function cohortText(c: GpaRuleInfo['cohorts']): string | null {
   if (!c || (c.from === undefined && c.to === undefined)) return null;
@@ -107,9 +109,13 @@ export function previewTotals(grades: readonly Grade[], selected: ReadonlySet<st
   let credits = 0, courses = 0, scoreCredits = 0, pointsCredits = 0, weighted = 0, points = 0, estimatedPoints = 0;
   for (const g of grades) {
     if (termSet && !termSet.has(g.term)) continue;
-    const reason = g.credit <= 0 ? 'zero-credit' : !selected.has(g.key) ? 'not-selected' : g.passFail && !(rule === 'jlu-2016' && g.scoreText.trim() === '不通过') ? 'pass-fail' : null;
-    if (reason) { excluded.push({ key: g.key, reason }); continue; }
+    if (g.credit <= 0) { excluded.push({ key: g.key, reason: 'zero-credit' }); continue; }
+    if (!selected.has(g.key)) { excluded.push({ key: g.key, reason: 'not-selected' }); continue; }
     const p = pointOf(g, rule);
+    if (g.passFail && p === null && !(rule === 'jlu-2016' && g.scoreText.trim() === '不通过')) {
+      excluded.push({ key: g.key, reason: 'pass-fail' });
+      continue;
+    }
     if (g.score === null) excluded.push({ key: g.key, reason: 'unparseable' });
     if (g.score === null && p === null) continue;
     credits += g.credit; courses++;
@@ -124,16 +130,31 @@ export function previewTotals(grades: readonly Grade[], selected: ReadonlySet<st
 }
 
 export interface PointDiff { grade: Grade; a: number | null; b: number | null }
-/** 两条规则下单科绩点不同的课程（只看会参与计算的课：有学分、非通过制）。 */
+/** 两条规则下单科绩点不同的课程（只看有学分且至少在一条规则下有绩点的课）。 */
 export function ruleDiff(grades: readonly Grade[], pointOf: (g: Grade, r: GpaRuleId) => number | null, a: GpaRuleId, b: GpaRuleId): PointDiff[] {
   const out: PointDiff[] = [];
   for (const g of grades) {
-    if (g.credit <= 0 || g.passFail) continue;
+    if (g.credit <= 0) continue;
     const pa = pointOf(g, a), pb = pointOf(g, b);
+    if (g.passFail && pa === null && pb === null) continue;
     if (pa === pb || (pa !== null && pb !== null && Math.abs(pa - pb) < 1e-9)) continue;
     out.push({ grade: g, a: pa, b: pb });
   }
   return out;
+}
+
+/** 计算全部必修课的平均学分绩点（用于对照计算机科学技术学院学士学位授予必修课绩点要求）。 */
+export function computeRequiredGpa(grades: readonly Grade[], pointOf: (g: Grade, r: GpaRuleId) => number | null, rule: GpaRuleId): { gpa: number | null; credits: number; courses: number } {
+  let credits = 0, points = 0, courses = 0;
+  for (const g of grades) {
+    if (g.credit <= 0 || !isRequired(g)) continue;
+    const p = pointOf(g, rule);
+    if (p === null) continue;
+    credits += g.credit;
+    points += p * g.credit;
+    courses++;
+  }
+  return { gpa: credits ? roundEven(points / credits, 3) : null, credits, courses };
 }
 
 export const fmtGpa = (n: number | null) => (n === null ? '—' : n.toFixed(3));

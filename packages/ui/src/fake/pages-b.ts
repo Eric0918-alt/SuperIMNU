@@ -161,6 +161,13 @@ export function createPagesB(c: Ctx) {
     },
     async image() { if (demo()) throw new Error('本版本尚未装配此模块'); await wait(c.latency / 3); return { mime: 'image/png', data: PIXEL }; },
     markRead(id) { c.readIds.add(id); set({ notices: state.get().notices.map(n => (n.id === id ? { ...n, read: true } : n)) }); },
+    markAllRead(channel) {
+      const next = state.get().notices.map(n => {
+        if (!channel || n.source === channel) { c.readIds.add(n.id); return { ...n, read: true }; }
+        return n;
+      });
+      set({ notices: next });
+    },
     async subscribe(keyword, sources = 'all') {
       if (demo()) throw new Error('本版本尚未装配此模块');
       const k = keyword.trim();
@@ -174,6 +181,14 @@ export function createPagesB(c: Ctx) {
     },
     async unsubscribe(id) { if (demo()) return; set({ subscriptions: state.get().subscriptions.filter(s => s.id !== id) }); rematch(); },
     channels: () => CHANNELS,
+    async backfill(channel, opts) {
+      const range = opts?.range ?? 'all';
+      const p = { channel, running: false, range, scanned: 10, total: 10, found: 1, waybackFound: opts?.includeWayback ? 1 : 0, waybackStatus: opts?.includeWayback ? ('ok' as const) : undefined, done: true };
+      opts?.onProgress?.(p);
+      return p;
+    },
+    cancelBackfill() {},
+    backfillState() { return null; },
   };
 
   // ---------- 空教室 ----------

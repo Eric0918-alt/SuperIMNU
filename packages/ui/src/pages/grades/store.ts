@@ -10,4 +10,9 @@ export const termSel = signal<string>('all');
 export const termOf = (grades: readonly Grade[], sel = termSel.value) => (sel !== 'all' && !grades.some(g => g.term === sel) ? 'all' : sel);
 export const query = signal('');
 export const editing = signal<Edit | null>(null);
-export const RULE_SHORT: Record<GpaRuleId, string> = { 'jlu-2016': '内师大标准换算', 'jlu-new': '内师大标准换算', reported: '教务单科绩点' };
+export const RULE_SHORT: Record<GpaRuleId, string> = {
+  'imnu-cs': '计算机科学技术学院绩点计算',
+  'jlu-2016': '内师大标准换算',
+  'jlu-new': '内师大标准换算',
+  reported: '教务单科绩点',
+};
