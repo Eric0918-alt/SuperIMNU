@@ -61,33 +61,36 @@ describe('IMNU jwxt adapter', () => {
     ]);
   });
 
-  it('parses schedule rows stripping anchor tags and computing period range', () => {
+  it('merges adjacent single-period rows and treats djs as big-block index rather than span', () => {
     const payload = {
       ret: 0,
       data: [
-        {
-          id: 'row-1',
-          kcmc: '<a href="javascript:void(0);">人工智能基础</a>',
-          kcbh: '1919291',
-          tmc: '<a href="javascript:void(0);">殷老师</a>',
-          croommc: '<a href="javascript:void(0);">科技楼228</a>',
-          xqmc: '盛乐校区',
-          xingqi: 2,
-          djc: 3,
-          djs: 2,
-          zcstr: '1,3,5,7',
-          jxbid: 'jxb-1',
-        },
+        // 周一 1-2 节（第 1 大节 djs=1）
+        { id: 'r1', kcmc: '<a>移动平台应用开发实践</a>', kcbh: '1919295', tmc: '<a>昭耐</a>', croommc: '<a>大数据楼214机房</a>', xqmc: '盛乐校区', xingqi: 1, djc: 1, djs: 1, zcstr: '1,16', jxbid: 'jxb-m' },
+        { id: 'r2', kcmc: '<a>移动平台应用开发实践</a>', kcbh: '1919295', tmc: '<a>昭耐</a>', croommc: '<a>大数据楼214机房</a>', xqmc: '盛乐校区', xingqi: 1, djc: 2, djs: 1, zcstr: '1,16', jxbid: 'jxb-m' },
+        // 周四 3-4 节（第 2 大节 djs=2）不应展开为 [3,4]+[4,5]
+        { id: 'r3', kcmc: '<a>软件综合课程设计</a>', kcbh: '1919301', tmc: '<a>张老师</a>', croommc: '<a>科技楼228</a>', xqmc: '盛乐校区', xingqi: 4, djc: 3, djs: 2, zcstr: '16', jxbid: 'jxb-s' },
+        { id: 'r4', kcmc: '<a>软件综合课程设计</a>', kcbh: '1919301', tmc: '<a>张老师</a>', croommc: '<a>科技楼228</a>', xqmc: '盛乐校区', xingqi: 4, djc: 4, djs: 2, zcstr: '16', jxbid: 'jxb-s' },
+        // 周五 7-8 节（第 4 大节 djs=4）不应展开为 [7,10]+[8,11]
+        { id: 'r5', kcmc: '<a>人工智能基础</a>', kcbh: '1919291', tmc: '<a>殷老师</a>', croommc: '<a>科技楼228</a>', xqmc: '盛乐校区', xingqi: 5, djc: 7, djs: 4, zcstr: '1,3,5,7,16', jxbid: 'jxb-a' },
+        { id: 'r6', kcmc: '<a>人工智能基础</a>', kcbh: '1919291', tmc: '<a>殷老师</a>', croommc: '<a>科技楼228</a>', xqmc: '盛乐校区', xingqi: 5, djc: 8, djs: 4, zcstr: '1,3,5,7,16', jxbid: 'jxb-a' },
+        // 跨午休（4 节与 5 节）不合并
+        { id: 'r7', kcmc: '<a>实验课</a>', kcbh: '1919999', tmc: '<a>李老师</a>', croommc: '<a>实验楼101</a>', xqmc: '盛乐校区', xingqi: 2, djc: 4, djs: 2, zcstr: '16', jxbid: 'jxb-lab' },
+        { id: 'r8', kcmc: '<a>实验课</a>', kcbh: '1919999', tmc: '<a>李老师</a>', croommc: '<a>实验楼101</a>', xqmc: '盛乐校区', xingqi: 2, djc: 5, djs: 3, zcstr: '16', jxbid: 'jxb-lab' },
       ],
     };
     const slots = parseImnuScheduleRows(payload);
-    assert.equal(slots.length, 1);
-    assert.equal(slots[0]!.name, '人工智能基础');
-    assert.equal(slots[0]!.teacher, '殷老师');
-    assert.equal(slots[0]!.place, '盛乐校区 科技楼228');
-    assert.equal(slots[0]!.weekday, 2);
-    assert.deepEqual(slots[0]!.periods, [3, 4]);
-    assert.deepEqual(slots[0]!.weeks, [1, 3, 5, 7]);
+    assert.equal(slots.length, 5);
+    assert.deepEqual(slots[0]!.periods, [1, 2]);
+    assert.equal(slots[0]!.name, '移动平台应用开发实践');
+    assert.equal(slots[0]!.place, '盛乐校区 大数据楼214机房');
+    assert.deepEqual(slots[1]!.periods, [4, 4]);
+    assert.deepEqual(slots[2]!.periods, [5, 5]);
+    assert.deepEqual(slots[3]!.periods, [3, 4]);
+    assert.equal(slots[3]!.name, '软件综合课程设计');
+    assert.deepEqual(slots[4]!.periods, [7, 8]);
+    assert.equal(slots[4]!.name, '人工智能基础');
+    assert.equal(slots[4]!.teacher, '殷老师');
   });
 
   it('parses grades with kcxz mapping and IMNU 0.5-step GPA fallback', () => {

@@ -115,20 +115,37 @@ export function parseImnuCalendarAndPeriods(payload: unknown, termId: string): {
   return { calendar, periods };
 }
 
+function sessionBlock(period: number): number {
+  if (period <= 4) return 0; // 上午 1-4 节
+  if (period <= 8) return 1; // 下午 5-8 节
+  return 2; // 晚上 9 节及以后
+}
+
 export function parseImnuScheduleRows(payload: unknown): TimetableSlot[] {
   const raw = payload as { ret?: number; data?: Array<Record<string, unknown>> };
   const list = Array.isArray(raw?.data) ? raw.data : [];
-  const slots: TimetableSlot[] = [];
+
+  interface GroupedCourse {
+    name: string;
+    teacher: string;
+    place: string;
+    weekday: TimetableSlot['weekday'];
+    weeks: number[];
+    classId: string;
+    code: string;
+    periods: Set<number>;
+  }
+
+  const groups = new Map<string, GroupedCourse>();
 
   for (const row of list) {
     const name = stripHtml(row.kcmc);
     if (!name) continue;
     const weekday = Number(row.xingqi);
     if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) continue;
-    const startPeriod = Number(row.djc);
-    const span = Math.max(1, Number(row.djs || 1));
-    if (!Number.isInteger(startPeriod) || startPeriod < 1) continue;
-    const endPeriod = startPeriod + span - 1;
+    // 超星教务 sdpkkbList 按单节逐行返回：djc 为节次（1-10），djs 为「第几大节」（1-5）而非持续节数。
+    const period = Number(row.djc);
+    if (!Number.isInteger(period) || period < 1) continue;
     const weeks = parseImnuWeeks(row.zcstr, row.zc);
     if (!weeks.length) continue;
 
@@ -139,21 +156,60 @@ export function parseImnuScheduleRows(payload: unknown): TimetableSlot[] {
     const classId = stripHtml(row.jxbid || row.pkid || row.id);
     const code = stripHtml(row.kcbh);
 
-    slots.push({
-      id: `imnu-${classId || name}-${weekday}-${startPeriod}-${endPeriod}-${weeks.join(',')}`,
-      name,
-      teacher,
-      place,
-      weekday: weekday as TimetableSlot['weekday'],
-      periods: [startPeriod, endPeriod],
-      weeks,
-      color: '',
-      source: 'school',
-      ...(classId ? { classId } : {}),
-      ...(code ? { code } : {}),
-    });
+    const key = JSON.stringify([classId || name, name, teacher, place, weekday, weeks.join(',')]);
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        name,
+        teacher,
+        place,
+        weekday: weekday as TimetableSlot['weekday'],
+        weeks,
+        classId,
+        code,
+        periods: new Set<number>(),
+      };
+      groups.set(key, group);
+    }
+    group.periods.add(period);
   }
-  return slots;
+
+  const slots: TimetableSlot[] = [];
+  for (const group of groups.values()) {
+    const sorted = [...group.periods].sort((a, b) => a - b);
+    let runStart = sorted[0]!;
+    let runEnd = runStart;
+
+    const pushRun = (startPeriod: number, endPeriod: number) => {
+      slots.push({
+        id: `imnu-${group.classId || group.name}-${group.weekday}-${startPeriod}-${endPeriod}-${group.weeks.join(',')}`,
+        name: group.name,
+        teacher: group.teacher,
+        place: group.place,
+        weekday: group.weekday,
+        periods: [startPeriod, endPeriod],
+        weeks: group.weeks,
+        color: '',
+        source: 'school',
+        ...(group.classId ? { classId: group.classId } : {}),
+        ...(group.code ? { code: group.code } : {}),
+      });
+    };
+
+    for (let i = 1; i < sorted.length; i++) {
+      const next = sorted[i]!;
+      if (next === runEnd + 1 && sessionBlock(next) === sessionBlock(runEnd)) {
+        runEnd = next;
+      } else {
+        pushRun(runStart, runEnd);
+        runStart = next;
+        runEnd = next;
+      }
+    }
+    pushRun(runStart, runEnd);
+  }
+
+  return slots.sort((a, b) => a.weekday - b.weekday || a.periods[0] - b.periods[0] || a.name.localeCompare(b.name));
 }
 
 export function parseImnuGradeRows(rows: Array<Record<string, unknown>>): Grade[] {
