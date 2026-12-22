@@ -154,7 +154,7 @@ test('release assets have a checksum and a download row for each file', async ()
     match(markdown, /未签名，请核对 sha256/);
     match(markdown, /TestFlight · Public Beta/);
     match(markdown, /SmartScreen/);
-    match(markdown, /https:\/\/github\.com\/Runa-Asahi\/SuperJLU/);
+    match(markdown, /https:\/\/github\.com\/Eric0918-alt\/SuperIMNU/);
 
     await rename(join(directory, 'SuperJLU-iOS.ipa'), join(directory, 'SuperJLU-iOS.xcarchive.zip'));
     await writeRelease(directory, notes, { ...env, DRY_RUN: 'true', IOS_STATUS: '未签名' });

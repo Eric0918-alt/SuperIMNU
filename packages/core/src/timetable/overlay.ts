@@ -146,7 +146,7 @@ export function cleanSavedOverlay(input: unknown): OverlayDoc {
 export function readOverlay(json: string, term: string): OverlayDoc {
   let input: unknown;
   try { input = JSON.parse(json); } catch { throw new Error('课表修改备份文件不是有效的 JSON'); }
-  const invalid = () => new Error('这不是 SuperJLU 课表修改备份文件');
+  const invalid = () => new Error('这不是 SuperIMNU 课表修改备份文件');
   if (!isObject(input) || (input.version !== undefined && input.version !== 1 && input.version !== 2)) throw invalid();
   let entries: [string, unknown][];
   if (isObject(input.terms)) {

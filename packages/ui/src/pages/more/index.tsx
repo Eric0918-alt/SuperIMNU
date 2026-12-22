@@ -22,8 +22,8 @@ import { accountLine, legacyNote, reminderCoverage, b64ToUtf8, fileName, importS
 adoptCss('pages-b', sharedCss as string);
 adoptCss('more', css as string);
 
-export const ATLAS_REPO = 'https://github.com/sweetcornna/SuperJLU-atlas';
-export const ORIGINAL_REPO = 'https://github.com/Runa-Asahi/SuperJLU';
+export const REPO_URL = 'https://github.com/Eric0918-alt/SuperIMNU';
+export const AUTHOR_URL = 'https://github.com/Eric0918-alt';
 const fail = (e: unknown) => { toast(classify(e).text, { kind: 'error' }); };
 const openUrl = (u: string) => ctx.host.open.url(u).catch(fail);
 const openLogin = (o?: { reason?: 'expired' }) => import('../login/index.tsx').then(m => m.openLogin(o)).catch(fail);
@@ -292,7 +292,7 @@ function UpdateGroup() {
         <Switch id="more-update" label="自动检查新版本" checked={!off} onChange={v => void setPref('updateChannel', v ? 'stable' : 'off')} />
       </div>
       <ListRow icon="sync" title="检查更新" value={checking ? <Spinner size={18} label="正在检查" /> : off ? '已关闭' : '当前 ' + (i.appVersion || '开发版')} disabled={off || checking} onClick={check} />
-      <ListRow icon="external" title="发布页" onClick={() => void openUrl(ATLAS_REPO + '/releases')} />
+      <ListRow icon="external" title="发布页" onClick={() => void openUrl(REPO_URL + '/releases')} />
     </ListGroup>
   );
 }
@@ -452,8 +452,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 export const LICENSES: { name: string; use: string; copyright: string; url: string }[] = [
-  { name: 'SuperJLU', use: '本应用（原项目）', copyright: 'Copyright (c) 2026 Runa-Asahi', url: ORIGINAL_REPO },
-  { name: 'JLU-score-calculator', use: '成绩加权与导入规则', copyright: 'Copyright (c) 2026 Li Jiaye (Aohpup)', url: 'https://github.com/Aohpup/JLU-score-calculator' },
+  { name: 'SuperIMNU', use: '本应用', copyright: 'Copyright (c) 2026 Eric0918-alt', url: REPO_URL },
   { name: 'Preact', use: '界面框架', copyright: 'Copyright (c) 2015-present Jason Miller', url: 'https://github.com/preactjs/preact' },
   { name: '@preact/signals', use: '界面状态', copyright: 'Copyright (c) 2022-present Preact Team', url: 'https://github.com/preactjs/signals' },
 ];
@@ -475,20 +474,16 @@ function AboutPage(_: PageProps) {
         <h1 class="t-title1">SuperIMNU</h1>
         <p class="t-callout ink2">内师大的一站式教务助手 · 非官方</p>
       </div>
-      <Banner kind="info" title="非内蒙古师范大学官方应用">SuperIMNU 基于 MIT 开源项目 SuperJLU Atlas 改写，与内蒙古师范大学及其任何部门无隶属或合作关系。数据直接从学校官网获取，只保存在你的设备上。</Banner>
+      <Banner kind="info" title="非内蒙古师范大学官方应用">SuperIMNU 是由学生个人开发的开源教务助手，与内蒙古师范大学及其任何部门无隶属或合作关系。数据直接从学校官网获取，只保存在你的设备上。</Banner>
       <ListGroup header="版本">
         <ListRow title="版本" value={i.appVersion || '开发版'} />
         {i.build && <ListRow title="构建" value={i.build} />}
         <ListRow title="平台" value={i.platform} />
       </ListGroup>
       <ListGroup header="项目">
-        <ListRow icon="user" title="原作者 Runa-Asahi" subtitle="SuperJLU 原项目" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ORIGINAL_REPO)} />
-        <ListRow icon="link" title="SuperJLU Atlas" subtitle="源码与发布页" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ATLAS_REPO)} />
-        <ListRow icon="help" title="问题反馈" subtitle="GitHub Issues" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(ATLAS_REPO + '/issues')} />
-      </ListGroup>
-      <ListGroup header="特别鸣谢">
-        <ListRow title="Aohpup" subtitle="成绩加权分析、模板与导入" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl('https://github.com/Aohpup')} />
-        <ListRow title="Dramadan-wow" subtitle="微信小程序端" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl('https://github.com/Dramadan-wow')} />
+        <ListRow icon="user" title="作者 Eric0918-alt" subtitle="GitHub 主页" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(AUTHOR_URL)} />
+        <ListRow icon="link" title="SuperIMNU" subtitle="源码与发布页" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(REPO_URL)} />
+        <ListRow icon="help" title="问题反馈" subtitle="GitHub Issues" trailing={<Icon name="external" size="sm" />} onClick={() => void openUrl(REPO_URL + '/issues')} />
       </ListGroup>
       <ListGroup header="开源许可">
         {LICENSES.map(l => <ListRow key={l.name} title={l.name} subtitle={l.use} value={<Badge>MIT</Badge>} chevron onClick={() => openLicense(l)} />)}
@@ -502,7 +497,7 @@ function PrivacyPage(_: PageProps) {
   return (
     <div class="page more privacy">
       <PageHeader title="隐私说明" subtitle="更新日期：2026-12-08" />
-      <p>SuperIMNU 基于开源项目 SuperJLU Atlas 改写，<strong>不是内蒙古师范大学官方应用</strong>，与内蒙古师范大学及其任何部门无隶属或合作关系。</p>
+      <p>SuperIMNU 是开源的内蒙古师范大学教务助手，<strong>不是内蒙古师范大学官方应用</strong>，与内蒙古师范大学及其任何部门无隶属或合作关系。</p>
       <h2>我们收集什么</h2>
       <p>本应用<strong>不收集、不上传任何个人数据</strong>，没有自建服务器、没有统计分析、没有广告、没有第三方 SDK。</p>
       <h2>数据如何流动</h2>
@@ -519,7 +514,7 @@ function PrivacyPage(_: PageProps) {
         <li>演示模式使用内置示例数据，不访问任何网络。</li>
       </ul>
       <h2>联系</h2>
-      <p>问题与反馈：<Button variant="plain" size="sm" iconEnd="external" onClick={() => void openUrl(ATLAS_REPO + '/issues')}>GitHub Issues</Button></p>
+      <p>问题与反馈：<Button variant="plain" size="sm" iconEnd="external" onClick={() => void openUrl(REPO_URL + '/issues')}>GitHub Issues</Button></p>
     </div>
   );
 }

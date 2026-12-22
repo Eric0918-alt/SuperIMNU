@@ -23,7 +23,7 @@ export const noticeCatalog = (_names?: Record<string, string>): { id: NoticeChan
 
 const validChannelSet = new Set<NoticeSource>(collegeEntries.map(entry => `college:${entry.key}` as const));
 
-/** 过滤掉失效/已停用的旧频道（如原吉大 oa）；允许为空数组（未选择官网时停在筛选界面）。 */
+/** 过滤掉失效/已停用的旧频道；允许为空数组（未选择官网时停在筛选界面）。 */
 export function normalizeNoticeChannels(channels: readonly NoticeSource[] | undefined): NoticeSource[] {
   return [...new Set((channels ?? []).filter(id => validChannelSet.has(id)))];
 }

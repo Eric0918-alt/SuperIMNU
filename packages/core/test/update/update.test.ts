@@ -11,8 +11,8 @@ test('F-7：发布接口 200 HTML 映射为中文解析错误', async () => {
     error instanceof ParseError && error.where === 'update' && /更新.*不是 JSON/.test(error.message));
 });
 
-test('R1：安卓版只请求 Atlas 的公开正式发布', async () => {
-  const repo = 'sweetcornna/SuperJLU-atlas';
+test('R1：只请求 SuperIMNU 的公开正式发布', async () => {
+  const repo = 'Eric0918-alt/SuperIMNU';
   const url = 'https://github.com/' + repo + '/releases/tag/v2.0.0';
   const host = fakeHost(async req => {
     assert.equal(req.method, 'GET');
@@ -34,9 +34,9 @@ test('core-B53：SemVer 预发布、构建元数据和任意长度数字', () =>
   assert.equal(compareVersions('1.2.3garbage', '1.2.3'), null);
 });
 
-test('REV2-2 Linux update checks send the Atlas User-Agent with the running version', async () => {
+test('REV2-2 Linux update checks send the SuperIMNU User-Agent with the running version', async () => {
   const host = fakeHost(async req => {
-    assert.equal(req.headers.find(([name]) => name.toLowerCase() === 'user-agent')?.[1], 'SuperJLU-Atlas/2.0');
+    assert.equal(req.headers.find(([name]) => name.toLowerCase() === 'user-agent')?.[1], 'SuperIMNU/2.0');
     return { status: 404, url: req.url, headers: [], body: '' };
   });
   host.info = async () => ({ platform: 'linux', appVersion: '2.0' }) as Awaited<ReturnType<typeof host.info>>;
@@ -56,7 +56,7 @@ test('REV2-15 shorter versions keep precedence and malformed release versions re
 });
 
 test('R3-27：API 限流后用官方 Releases 页面重定向读取版本', async () => {
-  const target = 'https://github.com/sweetcornna/SuperJLU-atlas/releases/tag/v2.1.0';
+  const target = 'https://github.com/Eric0918-alt/SuperIMNU/releases/tag/v2.1.0';
   const urls: string[] = [];
   const host = fakeHost(async req => {
     urls.push(req.url);
@@ -64,5 +64,5 @@ test('R3-27：API 限流后用官方 Releases 页面重定向读取版本', asyn
   });
   host.info = async () => ({ platform: 'linux', appVersion: '2.0' }) as Awaited<ReturnType<typeof host.info>>;
   assert.deepEqual(await createUpdateModule({ host }).check(), { latest: '2.1.0', url: target, notes: '' });
-  assert.equal(urls[1], 'https://github.com/sweetcornna/SuperJLU-atlas/releases/latest');
+  assert.equal(urls[1], 'https://github.com/Eric0918-alt/SuperIMNU/releases/latest');
 });

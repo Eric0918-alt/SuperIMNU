@@ -36,9 +36,9 @@ export async function writeRelease(directory, notes, env) {
     }
   }
   await writeFile(join(directory, 'SHA256SUMS'), checksums.sort().join('\n') + '\n');
-  await writeFile(notes, `# SuperJLU Atlas ${tag}
+  await writeFile(notes, `# SuperIMNU ${tag}
 
-SuperJLU Atlas 是非吉林大学官方应用，由社区维护。SuperJLU 原作者为 Runa-Asahi，原项目采用 MIT 许可证。 [原仓库](https://github.com/Runa-Asahi/SuperJLU)
+SuperIMNU 是非内蒙古师范大学官方应用，由 [@Eric0918-alt](https://github.com/Eric0918-alt) 开发维护，采用 MIT 许可证。 [项目主页](https://github.com/Eric0918-alt/SuperIMNU)
 
 ## 下载
 

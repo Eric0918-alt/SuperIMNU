@@ -387,7 +387,7 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
       async importOverlay(json) {
         let j: Record<string, unknown>;
         try { j = JSON.parse(json); } catch { throw err('parse', '课表修改备份文件不是有效的 JSON'); }
-        const bad = () => err('parse', '这不是 SuperJLU 课表修改备份文件');
+        const bad = () => err('parse', '这不是 SuperIMNU 课表修改备份文件');
         if (!j || typeof j !== 'object' || (j.version !== undefined && j.version !== 1 && j.version !== 2)) throw bad();
         const term = state.get().calendar?.termId ?? D.TERM.termId;
         const terms = j.terms && typeof j.terms === 'object' ? j.terms as Record<string, unknown> : Array.isArray(j.ops) ? { [term]: j.ops } : null;
@@ -429,11 +429,11 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
         set({ calendar: { ...c, termStart: date, source: date ? 'user' : 'default' } });
       },
       exportIcs(o) {
-        const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SuperJLU//Atlas FakeApp//ZH', 'X-WR-TIMEZONE:Asia/Shanghai'];
+        const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//SuperIMNU//FakeApp//ZH', 'X-WR-TIMEZONE:Asia/Shanghai'];
         const stamp = (iso: string) => iso.replace(/[-:]/g, '').slice(0, 15);
         for (let w = 1; w <= weekCount(); w++) for (const s of week(w)) {
           if (s.adjusted?.kind === 'cancelled') continue;
-          lines.push('BEGIN:VEVENT', `UID:${s.slotId}-${s.date}@superjlu`, `DTSTART;TZID=Asia/Shanghai:${stamp(s.start)}`, `DTEND;TZID=Asia/Shanghai:${stamp(s.end)}`, `SUMMARY:${s.name}`, `LOCATION:${s.place}`);
+          lines.push('BEGIN:VEVENT', `UID:${s.slotId}-${s.date}@superimnu`, `DTSTART;TZID=Asia/Shanghai:${stamp(s.start)}`, `DTEND;TZID=Asia/Shanghai:${stamp(s.end)}`, `SUMMARY:${s.name}`, `LOCATION:${s.place}`);
           if (o?.reminderMinutes) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:-PT${o.reminderMinutes}M`, 'END:VALARM');
           lines.push('END:VEVENT');
         }

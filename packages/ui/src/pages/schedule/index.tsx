@@ -146,7 +146,7 @@ export default function SchedulePage({ active }: PageProps) {
       try {
         const skipped: string[] = [];
         const ics = app.schedule.exportIcs({ reminderMinutes: st.prefs.classReminderMinutes ?? 0, onSkipped: s => skipped.push(s.name) }); // 关 = 0（省略时核心默认 15 分钟，C8-6）
-        const r = await ctx.host.file.save({ name: safeFileName('SuperJLU-' + (cal?.termId ?? '课表'), 'ics'), mime: 'text/calendar', data: btoa(unescape(encodeURIComponent(ics))) });
+        const r = await ctx.host.file.save({ name: safeFileName('SuperIMNU-' + (cal?.termId ?? '课表'), 'ics'), mime: 'text/calendar', data: btoa(unescape(encodeURIComponent(ics))) });
         const note = icsSkippedNote(skipped); // core-B6：缺上课时间的课不写入日历，要说出来
         if (r !== 'cancelled') toast(note ?? (r === 'shared' ? '已打开分享' : '已导出日历文件'), note ? { ms: 8000 } : { kind: 'ok' });
       } catch (e) { toast(errorText(e), { kind: 'error' }); }

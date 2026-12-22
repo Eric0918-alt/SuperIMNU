@@ -45,48 +45,45 @@ interface Ctx {
 
 // ---------- 数据 ----------
 export const CAMPUS: CampusLink[] = [
-  { id: 'jwxt', name: '教务系统', desc: '课表、成绩、培养方案（本工具的数据来源）', url: 'https://iedu.jlu.edu.cn/jwapp/sys/emaphome/portal/index.do', needsVpnOffCampus: true, sso: true },
-  { id: 'pay', name: '校园网缴费', desc: '校园网账号充值、缴费', url: 'https://ip.jlu.edu.cn/pay/', needsVpnOffCampus: true, sso: false },
-  { id: 'xsxk', name: '选课', desc: '本科生选课系统', url: 'https://icourses.jlu.edu.cn/xsxk/profile/index.html', needsVpnOffCampus: false, sso: false },
-  { id: 'ilearn', name: '学在吉大', desc: '课程平台：课件、作业、在线学习', url: 'https://ilearntec.jlu.edu.cn/', needsVpnOffCampus: false, sso: true },
-  { id: 'vpn', name: '校园 VPN', desc: '网页版 VPN，校外访问校内系统', url: 'https://vpn.jlu.edu.cn/', needsVpnOffCampus: false, sso: true },
-  { id: 'lib', name: '图书馆', desc: '馆藏检索、借阅、数据库', url: 'https://lib.jlu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'jwxt', name: '内师大教务系统', desc: '课表、成绩、考试、培养方案', url: 'https://jwxt.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'jwc', name: '教务处官网', desc: '教务通知、教学日历与规章制度', url: 'https://jwc.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'auth', name: '统一身份认证', desc: '校园门户账号与安全绑定', url: 'https://auth.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'lib', name: '图书馆', desc: '馆藏检索、借阅与数字资源', url: 'https://lib.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
 ];
 export const CHANNELS: { id: NoticeSource; name: string; group: string }[] = [
-  { id: 'oa', name: '校内通知', group: '学校' },
-  { id: 'college:cs', name: '计算机学院·学院通知', group: '计算机、软件与信息科学' },
-  { id: 'college:cs-jx', name: '计算机学院·教学通知', group: '计算机、软件与信息科学' },
-  { id: 'college:soft', name: '软件学院·学院通知', group: '计算机、软件与信息科学' },
-  { id: 'college:ai', name: '人工智能学院·学院通知', group: '计算机、软件与信息科学' },
-  { id: 'college:math', name: '数学学院·信息公告', group: '计算机、软件与信息科学' },
-  { id: 'college:phy', name: '物理学院·通知公告', group: '理学与生命科学' },
-  { id: 'college:chem', name: '化学学院·通知公告', group: '理学与生命科学' },
-  { id: 'college:life', name: '生命科学学院·通知公告', group: '理学与生命科学' },
-  { id: 'college:auto', name: '汽车工程学院·教学通知', group: '机械、汽车与工程技术' },
-  { id: 'college:law', name: '法学院·通知公告', group: '人文社科与经管' },
-  { id: 'college:med', name: '白求恩医学部·通知公告', group: '医学与健康' },
+  { id: 'college:cs-tzgg', name: '计算机科学技术学院·通知公告', group: '计算机科学技术学院' },
+  { id: 'college:cs-xydt', name: '计算机科学技术学院·学院动态', group: '计算机科学技术学院' },
+  { id: 'college:cs-bksjy', name: '计算机科学技术学院·本科生教育', group: '计算机科学技术学院' },
+  { id: 'college:cs-yjsjy', name: '计算机科学技术学院·研究生教育', group: '计算机科学技术学院' },
+  { id: 'college:cs-kxyj', name: '计算机科学技术学院·科学研究', group: '计算机科学技术学院' },
 ];
 export const ROOM_META: RoomMeta = {
-  campuses: D.ROOM_META.campuses,
-  buildings: [...D.ROOM_META.buildings, { id: 'ljl', name: '李四光楼', campusId: '01' }, { id: 'sy', name: '实验楼', campusId: '02' }],
-  types: D.ROOM_META.types,
+  ...D.ROOM_META,
+  buildings: [...D.ROOM_META.buildings, { id: '08', name: '逸夫艺术楼', campusId: '1', roomCount: 12 }],
 };
-const SPECIAL = /实验|机房|计算机|语音|画室|琴房|舞蹈|研讨|录播|报告厅|会议|工作室|制图|体育|专用/;
-const PERIODS14 = Array.from({ length: 14 }, (_, i) => i + 1);
+const SPECIAL = /实验|机房|计算机|语音|画室|琴房|舞蹈|研讨|录播|报告厅|会议|工作室|制图|体育|专用|线上|操场/;
+const PERIODS10 = Array.from({ length: 10 }, (_, i) => i + 1);
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 
 function roomsOf(buildingId: string): Room[] {
   const b = ROOM_META.buildings.find(x => x.id === buildingId);
   if (!b) return [];
   const bi = ROOM_META.buildings.indexOf(b), out: Room[] = [];
+  if (b.special) {
+    for (let i = 1; i <= 3; i++) {
+      out.push({ id: `${b.id}-0${i}`, name: `${b.name}${i}号场地`, building: b.name, buildingId: b.id, campusId: b.campusId, seats: 60, type: '体育教室', floor: '1层', special: true });
+    }
+    return out;
+  }
   for (let f = 1; f <= 4; f++) for (let r = 1; r <= 3; r++) {
-    const type = f === 4 ? '计算机机房' : r === 3 ? '阶梯教室' : '多媒体教室';
-    out.push({ id: `${b.id}-${f}0${r}`, name: `${b.name}${f}0${r}`, building: b.name, campusId: b.campusId, seats: 40 + ((f * 7 + r * 13 + bi * 5) % 6) * 20 + (r === 3 ? 80 : 0), type });
+    const type = f === 4 ? '计算机房' : r === 3 ? '智慧教室' : r === 2 ? '一般教室' : '多媒体教室';
+    const name = `${b.name}${f}0${r}`;
+    out.push({ id: `${b.id}-${f}0${r}`, name, building: b.name, buildingId: b.id, campusId: b.campusId, seats: 40 + ((f * 7 + r * 13 + bi * 5) % 6) * 20 + (r === 1 ? 80 : 0), type, floor: `${f}层`, special: f === 4 });
   }
   return out;
 }
 /** 某教室某天某节是否有课（确定性，查询与全天视图一致）。 */
-const busyAt = (roomId: string, date: string, p: number) => hash(roomId + '|' + date + '|' + p) % 3 === 0;
+const busyAt = (roomId: string, key: string, p: number) => roomId.endsWith('-102') || hash(roomId + '|' + key + '|' + Math.ceil(p / 2)) % 3 === 0;
 const validDate = (s: string) => /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(dayMs(s));
 
 const NOTICE_TITLES = ['关于做好{n}工作的通知', '{n}报名通知', '{n}安排的公告', '关于举办{n}的通知', '{n}结果公示', '关于{n}的补充说明'];
@@ -194,39 +191,50 @@ export function createPagesB(c: Ctx) {
   // ---------- 空教室 ----------
   const rooms: SuperJLU['rooms'] = {
     async meta() {
-      if (demo()) throw new Error(DEMO_BLOCK);
       const f = await faults();
       await wait(c.latency / 2);
-      if (f.roomsMeta === 'offline') throw netErr('offline', '连不上教务系统');
-      if (f.roomsMeta === 'session') throw sessionErr('jwxt');
+      if (!demo() && f.roomsMeta === 'offline') throw netErr('offline', '连不上教务系统');
+      if (!demo() && f.roomsMeta === 'session') throw sessionErr('jwxt');
       return ROOM_META;
     },
     async query(q) {
-      if (demo()) throw new Error(DEMO_BLOCK);
-      const [a, b] = q.periods;
-      if (!validDate(q.date)) throw parseErr('rooms.query', '请选择有效日期');
+      const targetPeriods = q.periodList?.length
+        ? [...new Set(q.periodList)].sort((a, b) => a - b)
+        : PERIODS10.slice(q.periods[0] - 1, q.periods[1]);
       if (!q.campusId) throw parseErr('rooms.query', '请选择校区');
-      if (!PERIODS14.includes(a) || !PERIODS14.includes(b) || b < a) throw parseErr('rooms.query', '节次应在 1–14 且起始不得晚于结束');
+      if (!targetPeriods.length || targetPeriods.some(p => !PERIODS10.includes(p))) {
+        throw parseErr('rooms.query', '节次应在 1–10 且起始不得晚于结束');
+      }
+      const keys: string[] = [];
+      if (q.weeks?.length || q.weekdays?.length) {
+        if (!q.weeks?.length || !q.weekdays?.length) throw parseErr('rooms.query', '请选择周次与星期');
+        for (const w of q.weeks) for (const d of q.weekdays) keys.push(`w${w}-d${d}`);
+      } else {
+        if (!q.date || !validDate(q.date)) throw parseErr('rooms.query', '请选择有效日期');
+        keys.push(q.date);
+      }
       const f = await faults();
       await wait();
-      if (f.roomsQuery === 'incomplete') throw parseErr('rooms.query', '教室记录未获取完整，无法确认查询结果');
-      if (f.roomsQuery === 'offline') throw netErr('timeout', '教务系统响应超时');
-      if (f.roomsQuery === 'session') throw sessionErr('jwxt');
-      if (f.roomsQuery === 'tech') throw netErr('http', '空教室接口 kxjscx/cxkxjs.do 返回 HTTP 502：Traceback (most recent call last) …', 502);
-      if (f.roomsQuery === 'empty') return [];
+      if (!demo() && f.roomsQuery === 'incomplete') throw parseErr('rooms.query', '教室记录未获取完整，无法确认查询结果');
+      if (!demo() && f.roomsQuery === 'offline') throw netErr('timeout', '教务系统响应超时');
+      if (!demo() && f.roomsQuery === 'session') throw sessionErr('jwxt');
+      if (!demo() && f.roomsQuery === 'tech') throw netErr('http', '空教室接口 getKxjscx 返回 HTTP 502', 502);
+      if (!demo() && f.roomsQuery === 'empty') return [];
       const ids = q.buildingIds?.length ? q.buildingIds : ROOM_META.buildings.filter(x => x.campusId === q.campusId).map(x => x.id);
+      const kw = q.keyword?.trim().toLowerCase() ?? '';
       return ids.flatMap(roomsOf).filter(r => r.campusId === q.campusId && (!q.minSeats || (r.seats ?? 0) >= q.minSeats)
-        && !(q.excludeSpecial && SPECIAL.test(r.type + ' ' + r.name)) && !PERIODS14.slice(a - 1, b).some(p => busyAt(r.id, q.date, p)));
+        && (!q.roomType || r.type === q.roomType)
+        && (!kw || r.name.toLowerCase().includes(kw) || r.building.toLowerCase().includes(kw))
+        && !(q.excludeSpecial && (r.special || SPECIAL.test(r.type + ' ' + r.name)))
+        && !keys.some(k => targetPeriods.some(p => busyAt(r.id, k, p))));
     },
     async day(date, buildingId): Promise<RoomDay[]> {
-      if (demo()) throw new Error(DEMO_BLOCK);
       if (!validDate(date)) throw parseErr('rooms.day', '请选择有效日期');
       const f = await faults();
       await wait();
-      if (f.roomsDay === 'fail') throw netErr('timeout', '教务系统响应超时');
-      if (f.roomsDay === 'session') throw sessionErr('jwxt');
-      // 与核心一致：全天都没有空闲记录的教室不出现在结果里
-      return roomsOf(buildingId).map(r => ({ roomId: r.id, busy: PERIODS14.filter(p => busyAt(r.id, date, p)) })).filter(d => d.busy.length < 14);
+      if (!demo() && f.roomsDay === 'fail') throw netErr('timeout', '教务系统响应超时');
+      if (!demo() && f.roomsDay === 'session') throw sessionErr('jwxt');
+      return roomsOf(buildingId).map(r => ({ roomId: r.id, busy: PERIODS10.filter(p => busyAt(r.id, date, p)), room: r }));
     },
   };
 
@@ -240,9 +248,7 @@ export function createPagesB(c: Ctx) {
       const f = await faults();
       await wait(c.latency / 2);
       if (f.campusJump === 'session' && l.sso) throw sessionErr('cas', '学校没有返回有效的登录票据，请重新登录或直接打开校园服务');
-      const viaVpn = (l.needsVpnOffCampus || id === 'ilearn') && state.get().prefs.route === 'webvpn';
-      const url = l.sso ? l.url + (l.url.includes('?') ? '&' : '?') + 'ticket=ST-fake' : l.url;
-      return { url: viaVpn ? 'https://vpn.jlu.edu.cn/https/77726476706e69737468656265737421/' + encodeURIComponent(url) : url, viaVpn };
+      return { url: l.url, viaVpn: false };
     },
   };
   const network: SuperJLU['network'] = {
@@ -253,10 +259,10 @@ export function createPagesB(c: Ctx) {
       if (f.networkCheck === 'fail') throw netErr('offline', '网络不可用');
       const off = f.networkCheck === 'offcampus';
       const items = [
-        { name: '统一认证', ok: true, ms: 42, detail: 'HTTP 200' },
-        { name: '教务系统', ok: !off, ms: off ? 6000 : 58, detail: off ? '连接超时，校外可选择 WebVPN' : 'HTTP 200' },
-        { name: '学校 OA（直连检测）', ok: !off, ms: off ? 6000 : 71, detail: off ? '连接超时，校外可选择 WebVPN' : 'HTTP 200' },
-        { name: 'WebVPN 门户', ok: true, ms: 95, detail: 'HTTP 200' },
+        { name: '统一身份认证', ok: true, ms: 42, detail: 'HTTP 200' },
+        { name: '本科教务系统', ok: !off, ms: off ? 6000 : 58, detail: off ? '连接超时' : 'HTTP 200' },
+        { name: '教务处官网', ok: !off, ms: off ? 6000 : 71, detail: off ? '连接超时' : 'HTTP 200' },
+        { name: '内师大主页', ok: true, ms: 95, detail: 'HTTP 200' },
       ];
       set({ network: { online: state.get().network.online, campus: items.some(i => i.ok), lastCheck: c.nowIso() } });
       return { items };
@@ -271,7 +277,7 @@ export function createPagesB(c: Ctx) {
       const f = await faults();
       await wait();
       if (f.update === 'fail') throw netErr('http', '暂时无法检查新版本', 503);
-      const u = f.update === 'available' ? { latest: '1.2.0', url: 'https://github.com/sweetcornna/SuperJLU-atlas/releases/tag/v1.2.0', notes: '修复若干问题，空教室查询更快。' } : null;
+      const u = f.update === 'available' ? { latest: '1.2.0', url: 'https://github.com/Eric0918-alt/SuperIMNU/releases/tag/v1.2.0', notes: '修复若干问题，空教室查询更快。' } : null;
       set({ update: u });
       return u;
     },

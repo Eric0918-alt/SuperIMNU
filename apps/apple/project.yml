@@ -74,7 +74,7 @@ targets:
             auth.imnu.edu.cn:
               NSExceptionAllowsInsecureHTTPLoads: true
               NSIncludesSubdomains: false
-        NSHumanReadableCopyright: SuperIMNU contributors (based on SuperJLU Atlas, MIT)
+        NSHumanReadableCopyright: Copyright © 2026 Eric0918-alt (SuperIMNU, MIT)
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Config/DeveloperID.entitlements

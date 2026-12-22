@@ -67,13 +67,51 @@ export interface PlanCourseQuery { status?: string; term?: string; nature?: stri
 export interface CompletionGroup { code: string; name: string; required: number; earned: number; inProgress: number; courses: Omit<PlanCourseView, 'group' | 'groupCode'>[]; children: CompletionGroup[]; }
 export interface Completion { plan: string; totalRequired: number; totalEarned: number; groups: CompletionGroup[]; fetchedAt: string; }
 
-export interface RoomMeta { campuses: { id: string; name: string }[]; buildings: { id: string; name: string; campusId: string }[]; types: { id: string; name: string }[]; fields?: { name: string; label: string }[]; }
-export interface RoomQuery { date: string; periods: [number, number]; campusId: string; buildingIds?: string[]; minSeats?: number; excludeSpecial?: boolean; maxSeats?: number; minExamSeats?: number; maxExamSeats?: number; roomType?: string; extra?: Record<string, string>; }
+export interface RoomMeta {
+  campuses: { id: string; name: string }[];
+  buildings: { id: string; name: string; campusId: string; special?: boolean; roomCount?: number }[];
+  types: { id: string; name: string }[];
+  fields?: { name: string; label: string }[];
+  periods?: number[];
+  term?: string;
+  weeks?: number;
+  availableWeeks?: number[];
+}
+export interface RoomQuery {
+  date?: string;
+  periods: [number, number];
+  periodList?: number[];
+  weeks?: number[];
+  weekdays?: number[];
+  campusId: string;
+  buildingIds?: string[];
+  minSeats?: number;
+  excludeSpecial?: boolean;
+  maxSeats?: number;
+  minExamSeats?: number;
+  maxExamSeats?: number;
+  roomType?: string;
+  keyword?: string;
+  extra?: Record<string, string>;
+}
 export type RoomSort = 'name' | 'building' | 'seats' | 'exam_seats' | '-name' | '-building' | '-seats' | '-exam_seats';
-export type RoomSearch = Omit<RoomQuery, 'date'> & { date?: string; weeks?: string; weekday?: number; sort?: RoomSort };
+export type RoomSearch = Omit<RoomQuery, 'date' | 'weeks' | 'weekdays'> & { date?: string; weeks?: string; weekday?: number; sort?: RoomSort };
 export interface RoomSearchResult { periods: [number, number]; items: Room[]; results: { date: string; items: Room[] }[]; }
-export interface Room { id: string; name: string; building: string; campusId: string; seats: number | null; examSeats?: number | null; type: string; freeUntilPeriod?: number | null; }
-export interface RoomDay { roomId: string; busy: number[]; }
+export interface Room {
+  id: string;
+  name: string;
+  building: string;
+  buildingId?: string;
+  campusId: string;
+  seats: number | null;
+  examSeats?: number | null;
+  type: string;
+  floor?: string;
+  zone?: string;
+  special?: boolean;
+  freeUntilPeriod?: number | null;
+}
+export interface RoomDay { roomId: string; busy: number[]; room?: Room; }
 
 export type NoticeSource = 'oa' | `college:${string}`;
 export type NoticeChannel = NoticeSource | `oa:${string}`;

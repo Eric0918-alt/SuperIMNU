@@ -1,5 +1,5 @@
-// FakeApp 的演示数据：以 jlu_toolkit/data/demo 为底，扩充为一学期（2026-2027-1，第 1 周周一 2026-09-07，20 周）。
-// 全部为虚构数据（课名/教室取自 v1 演示数据，人名为"X老师"），不对应任何真实个人。
+// FakeApp 的演示数据（内蒙古师范大学，2026-2027-1，第 1 周周一 2026-09-07，20 周）。
+// 全部为虚构数据（人名为"X老师"），不对应任何真实个人。
 import type { Calendar, CampusLink, CompletionGroup, Exam, NoticeItem, OfficialGpa, Period, RoomMeta } from '../types.ts';
 
 export const TERM: Calendar = { termId: '2026-2027-1', termName: '2026–2027 学年 第一学期', termStart: '2026-09-07', weeks: 20, source: 'school' };
@@ -13,26 +13,26 @@ const range = (a: number, b: number, step = 1) => Array.from({ length: Math.floo
 
 /** [课名, 教师, 地点, 星期, 开始节, 结束节, 周次] —— 前 13 行即 v1 demo/schedule.csv */
 export const SCHOOL_ROWS: [string, string, string, number, number, number, number[]][] = [
-  ['数据结构', '张老师', '逸夫楼A101', 1, 1, 2, range(1, 16)],
-  ['操作系统', '李老师', '前卫北区B203', 3, 3, 4, range(1, 15, 2)],
-  ['操作系统', '李老师', '前卫北区B203', 1, 5, 6, range(1, 16)],
-  ['计算机网络', '王老师', '逸夫楼C305', 5, 5, 6, range(2, 16, 2)],
-  ['计算机网络', '王老师', '逸夫楼C305', 2, 1, 2, range(1, 16)],
-  ['概率论与数理统计', '赵老师', '经信楼D402', 2, 3, 4, range(1, 16)],
-  ['大学英语', 'Smith', '外语楼210', 4, 1, 2, range(1, 16)],
-  ['软件工程', '陈老师', '逸夫楼B208', 4, 5, 7, range(3, 14)],
-  ['体育（羽毛球）', '刘老师', '南岭体育馆', 3, 7, 8, range(1, 16)],
-  ['马克思主义基本原理', '周老师', '公教楼一区305', 5, 1, 2, range(1, 16)],
-  ['算法设计与分析', '孙老师', '计算机楼301', 2, 7, 8, range(1, 16)],
-  ['数据库系统', '吴老师', '计算机楼204', 3, 1, 2, range(1, 16)],
-  ['形势与政策', '钱老师', '公教楼二区101', 1, 9, 10, range(4, 11)],
-  ['编译原理', '郑老师', '计算机楼405', 4, 3, 4, range(1, 16)],
-  ['编译原理实验', '郑老师', '计算机楼机房3', 5, 7, 8, range(6, 15)],
-  ['数据库系统实验', '吴老师', '计算机楼机房1', 3, 9, 10, range(5, 12)],
+  ['数据结构', '张老师', '盛乐校区 行知楼101', 1, 1, 2, range(1, 16)],
+  ['操作系统', '李老师', '盛乐校区 行知楼203', 3, 3, 4, range(1, 15, 2)],
+  ['操作系统', '李老师', '盛乐校区 行知楼203', 1, 5, 6, range(1, 16)],
+  ['计算机网络', '王老师', '盛乐校区 科技实验楼305', 5, 5, 6, range(2, 16, 2)],
+  ['计算机网络', '王老师', '盛乐校区 科技实验楼305', 2, 1, 2, range(1, 16)],
+  ['概率论与数理统计', '赵老师', '盛乐校区 理工大楼402', 2, 3, 4, range(1, 16)],
+  ['大学英语', 'Smith', '赛罕校区 文史楼210', 4, 1, 2, range(1, 16)],
+  ['软件工程', '陈老师', '盛乐校区 大数据楼208', 4, 5, 7, range(3, 14)],
+  ['体育（羽毛球）', '刘老师', '盛乐校区 体育馆', 3, 7, 8, range(1, 16)],
+  ['马克思主义基本原理', '周老师', '盛乐校区 行知楼305', 5, 1, 2, range(1, 16)],
+  ['算法设计与分析', '孙老师', '盛乐校区 大数据楼301', 2, 7, 8, range(1, 16)],
+  ['数据库系统', '吴老师', '盛乐校区 大数据楼204', 3, 1, 2, range(1, 16)],
+  ['形势与政策', '钱老师', '盛乐校区 行知楼101', 1, 9, 10, range(4, 11)],
+  ['编译原理', '郑老师', '盛乐校区 大数据楼405', 4, 3, 4, range(1, 16)],
+  ['编译原理实验', '郑老师', '盛乐校区 大数据楼机房3', 5, 7, 8, range(6, 15)],
+  ['数据库系统实验', '吴老师', '盛乐校区 大数据楼机房1', 3, 9, 10, range(5, 12)],
 ];
 /** 用户自己加的课（source=user） */
 export const USER_ROWS: [string, string, string, number, number, number, number[]][] = [
-  ['羽毛球社团训练', '', '南岭体育馆', 6, 3, 4, range(2, 16)],
+  ['羽毛球社团训练', '', '盛乐校区 体育馆', 6, 3, 4, range(2, 16)],
 ];
 
 /** 法定假日停课（国庆）与第 8 周的调课/停课，用于展示"调""停"标记 */
@@ -63,11 +63,11 @@ export const GRADE_ROWS: [string, string, number, string, string, number | null,
 ];
 
 export const EXAM_ROWS: [string, string, string, string, string, string][] = [
-  ['概率论与数理统计', '2026-10-17T13:30', '2026-10-17T15:30', '经信楼D402', '18', '期中考试'],
-  ['数据结构', '2026-11-03T08:00', '2026-11-03T10:00', '逸夫楼A101', '23', '期中考试'],
-  ['操作系统', '2026-12-28T13:30', '2026-12-28T15:30', '前卫北区B203', '07', '期末考试'],
-  ['计算机网络', '2027-01-06T09:00', '2027-01-06T11:00', '逸夫楼C305', '41', '期末考试'],
-  ['编译原理', '2027-01-08T13:30', '2027-01-08T15:30', '计算机楼405', '12', '期末考试'],
+  ['概率论与数理统计', '2026-10-17T13:30', '2026-10-17T15:30', '盛乐校区 理工大楼402', '18', '期中考试'],
+  ['数据结构', '2026-11-03T08:00', '2026-11-03T10:00', '盛乐校区 行知楼101', '23', '期中考试'],
+  ['操作系统', '2026-12-28T13:30', '2026-12-28T15:30', '盛乐校区 行知楼203', '07', '期末考试'],
+  ['计算机网络', '2027-01-06T09:00', '2027-01-06T11:00', '盛乐校区 科技实验楼305', '41', '期末考试'],
+  ['编译原理', '2027-01-08T13:30', '2027-01-08T15:30', '盛乐校区 大数据楼405', '12', '期末考试'],
   ['大学英语', '', '', '', '', '期末考试'],
 ];
 
@@ -110,13 +110,28 @@ export const COMPLETION_GROUPS: CompletionGroup[] = [
 ];
 
 export const ROOM_META: RoomMeta = {
-  campuses: [{ id: '01', name: '前卫南区' }, { id: '02', name: '前卫北区' }, { id: '03', name: '南岭校区' }, { id: '04', name: '新民校区' }, { id: '05', name: '朝阳校区' }, { id: '06', name: '南湖校区' }],
+  campuses: [{ id: '1', name: '赛罕校区' }, { id: '2', name: '盛乐校区' }],
   buildings: [
-    { id: 'yf', name: '逸夫楼', campusId: '01' }, { id: 'jx', name: '经信楼', campusId: '01' }, { id: 'gj1', name: '公教楼一区', campusId: '01' },
-    { id: 'gj2', name: '公教楼二区', campusId: '01' }, { id: 'jsj', name: '计算机楼', campusId: '02' }, { id: 'bq', name: '前卫北区教学楼', campusId: '02' },
-    { id: 'nl', name: '南岭教学楼', campusId: '03' },
+    { id: '23', name: '行知楼', campusId: '2', roomCount: 12 },
+    { id: '37', name: '大数据楼', campusId: '2', roomCount: 12 },
+    { id: '28', name: '科技实验楼', campusId: '2', roomCount: 12 },
+    { id: '41', name: '理工大楼', campusId: '2', roomCount: 12 },
+    { id: '25', name: '体育场馆(盛乐校区)', campusId: '2', special: true, roomCount: 3 },
+    { id: '01', name: '田家炳教育书院', campusId: '1', roomCount: 12 },
+    { id: '02', name: '文史楼', campusId: '1', roomCount: 12 },
+    { id: '06', name: '信息技术楼', campusId: '1', roomCount: 12 },
   ],
-  types: [{ id: 'dmt', name: '多媒体教室' }, { id: 'pt', name: '普通教室' }, { id: 'jf', name: '机房' }],
+  types: [
+    { id: '24', name: '多媒体教室' },
+    { id: '30', name: '一般教室' },
+    { id: '20', name: '智慧教室' },
+    { id: '32', name: '计算机房' },
+    { id: '03', name: '实验室' },
+  ],
+  periods: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  term: '2026-2027-1',
+  weeks: 20,
+  availableWeeks: Array.from({ length: 20 }, (_, i) => i + 1),
 };
 
 export const NOTICE_ROWS: [NoticeItem['source'], string, string, string, boolean][] = [
@@ -133,10 +148,10 @@ export const NOTICE_ROWS: [NoticeItem['source'], string, string, string, boolean
 ];
 
 export const CAMPUS_LINKS: CampusLink[] = [
-  { id: 'jwxt', name: '本科教务', desc: '选课、成绩、培养方案', url: 'https://iedu.jlu.edu.cn/', needsVpnOffCampus: true, sso: true },
-  { id: 'ilearn', name: '学在吉大', desc: '课程平台、作业', url: 'https://ilearn.jlu.edu.cn/', needsVpnOffCampus: false, sso: true },
-  { id: 'lib', name: '图书馆', desc: '馆藏检索、座位预约', url: 'https://lib.jlu.edu.cn/', needsVpnOffCampus: false, sso: false },
-  { id: 'pay', name: '校园缴费', desc: '学费、网费', url: 'https://pay.jlu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'jwxt', name: '内师大教务系统', desc: '课表、成绩、考试、培养方案', url: 'https://jwxt.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'jwc', name: '教务处官网', desc: '教务通知、教学日历与规章制度', url: 'https://jwc.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'auth', name: '统一身份认证', desc: '校园门户账号与安全绑定', url: 'https://auth.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
+  { id: 'lib', name: '图书馆', desc: '馆藏检索、借阅与数字资源', url: 'https://lib.imnu.edu.cn/', needsVpnOffCampus: false, sso: false },
 ];
 
 /** 同核心 examStatus：start/end 为完整日期时间（YYYY-MM-DDTHH:MM），按结束时间判定已结束。 */

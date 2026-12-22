@@ -3,7 +3,7 @@ import type { HostBridge } from '../host.ts';
 import { NetworkError, ParseError } from '../internal.ts';
 import { anonymousGet, decodeBase64, redirects } from '../network/public-http.ts';
 
-const repo = 'ericlv/SuperIMNU';
+const repo = 'Eric0918-alt/SuperIMNU';
 const api = `https://api.github.com/repos/${repo}/releases/latest`;
 const releases = `https://github.com/${repo}/releases/`;
 const number = /^(0|[1-9]\d*)$/;

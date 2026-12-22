@@ -101,3 +101,21 @@ export const planCourses: readonly (readonly [
   ["ZYSJ", "PR0104", "教育实习", 6, "未修", "", "", ""],
   ["ZYSJ", "PR0105", "毕业论文（设计）", 4, "", "", "", ""],
 ];
+
+export const demoRoomCampuses: readonly { id: string; name: string }[] = [
+  { id: '1', name: '赛罕校区' },
+  { id: '2', name: '盛乐校区' },
+];
+
+export const demoRoomBuildings: readonly { id: string; name: string; campusId: string; special?: boolean }[] = [
+  { id: '23', name: '行知楼', campusId: '2' },
+  { id: '37', name: '大数据楼', campusId: '2' },
+  { id: '28', name: '科技实验楼', campusId: '2' },
+  { id: '41', name: '理工大楼', campusId: '2' },
+  { id: '25', name: '体育场馆(盛乐校区)', campusId: '2', special: true },
+  { id: '01', name: '田家炳教育书院', campusId: '1' },
+  { id: '02', name: '文史楼', campusId: '1' },
+  { id: '06', name: '信息技术楼', campusId: '1' },
+  { id: '08', name: '逸夫艺术楼', campusId: '1' },
+  { id: '18', name: '体育场馆(赛罕校区)', campusId: '1', special: true },
+];

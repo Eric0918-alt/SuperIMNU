@@ -57,6 +57,7 @@ export interface ModuleContext {
   noticeChannels(): Prefs['noticeChannels'];
   channel(): Prefs['updateChannel'];
   termId(): string | null;
+  calendar?(): Calendar | null;
   browserVpnUrl(url: string): string;
   setRoute(route: Route): Promise<void>;
   sessionEpoch(): number;
@@ -467,6 +468,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     noticeChannels: () => store.get().prefs.noticeChannels,
     channel: () => store.get().prefs.updateChannel,
     termId: () => store.get().calendar?.termId || null,
+    calendar: () => store.get().calendar,
     browserVpnUrl: encodeVpnUrl,
     setRoute: route => setSetting('route', route),
     sessionEpoch: () => epoch,
@@ -1397,13 +1399,19 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
             edited: [...new Set([...record.edited ?? [], 'roomFavorites'])] };
         }, undefined, 'roomFavorite:' + id);
       },
-      search: query => live(async () => {
-        const { searchRooms } = await import('./rooms/search.ts');
-        return searchRooms(app.rooms, store.get().calendar?.termStart ?? null, query);
-      }),
-      meta: () => live(async () => (await roomsModule()).meta()),
-      query: query => live(async () => (await roomsModule()).query(query)),
-      day: (date, building) => live(async () => (await roomsModule()).day(date, building)),
+      search: async query => {
+        if (demo) {
+          const { searchRooms } = await import('./rooms/search.ts');
+          return searchRooms(app.rooms, store.get().calendar?.termStart ?? null, query);
+        }
+        return live(async () => {
+          const { searchRooms } = await import('./rooms/search.ts');
+          return searchRooms(app.rooms, store.get().calendar?.termStart ?? null, query);
+        });
+      },
+      meta: () => (demo ? demo.rooms.meta() : live(async () => (await roomsModule()).meta())),
+      query: query => (demo ? demo.rooms.query(query) : live(async () => (await roomsModule()).query(query))),
+      day: (date, building) => (demo ? demo.rooms.day(date, building) : live(async () => (await roomsModule()).day(date, building))),
     },
     notices: {
       async dismissStorageReset() {

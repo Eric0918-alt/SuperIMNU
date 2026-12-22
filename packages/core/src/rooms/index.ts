@@ -1,180 +1,100 @@
-import { flatMap } from '../compat.ts';
-import type { Room, RoomDay, RoomMeta, RoomQuery, SuperJLU } from '../api.ts';
+import type { Calendar, Room, RoomDay, RoomMeta, RoomQuery, SuperJLU } from '../api.ts';
 import { NetworkError, ParseError } from '../internal.ts';
 import type { Clock, Persist, SchoolClient } from '../internal.ts';
-import { requireRoomPath, roomMetaGet } from '../net/emap-policy.ts';
-import type { TransportOptions } from '../net/transport.ts';
-import { asRow, fieldString, requireRows } from './emap.ts';
-import type { Row } from './emap.ts';
-import { roomMatches } from './search.ts';
-
-const APP = 'kxjas';
-const root = '/jwapp/sys/kxjas/';
-const pageSize = 200;
+import { parseImnuCalendarAndPeriods } from '../jwxt/imnu.ts';
+import { IEDU_ORIGIN } from '../net/sites.ts';
 import { ROOM_META_KEY } from './meta-key.ts';
+import { roomMatches } from './search.ts';
+import {
+  buildImnuRoomForm,
+  dateToImnuWeekDay,
+  IMNU_DEFAULT_PERIODS,
+  IMNU_ROOM_ENDPOINTS,
+  IMNU_ROOM_TYPES,
+  isNonStudyBuilding,
+  NON_STUDY_BUILDING_RE,
+  parseImnuRoomEntryHtml,
+  parseImnuRoomPage,
+  parseImnuRoomPeriods,
+  parseImnuRoomRow,
+  validImnuDate,
+} from './imnu.ts';
+
 export { ROOM_META_KEY } from './meta-key.ts';
-const favoritesKey = 'room_favorites';
-const campuses = ['前卫', '南岭', '新民', '朝阳', '南湖', '和平'].map((name, i) => ({ id: `0${i + 1}`, name }));
-const campusFields = ['XXXQDM', 'XQDM', 'XXXQ', 'SZXQ'];
-const buildingParentFields = ['XXXQDM', 'XQDM', 'pId', 'XXXQ'];
-const buildingFields = ['JXLDM', 'JZWDM', 'LH'];
-const typeFields = ['JASLXDM', 'JSLXDM', 'JASLX'];
-const seatFields = ['SKZWS', 'ZWS', 'RNRS'];
-const examFields = ['KSZWS', 'KSRS'];
-const special = /实验|机房|计算机|语音|画室|琴房|舞蹈|研讨|录播|报告厅|会议|工作室|制图|体育|专用/;
-export const ROOM_PERIODS: readonly number[] = Object.freeze(Array.from({ length: 14 }, (_, i) => i + 1));
+export const ROOM_PERIODS: readonly number[] = IMNU_DEFAULT_PERIODS;
 export const ROOM_META_TTL_MS = 86_400_000;
+const DAY_CACHE_TTL_MS = 300_000;
+const PAGE_SIZE = 500;
+const MAX_PAGES = 20;
+const favoritesKey = 'room_favorites';
 
 interface Context {
-  client: SchoolClient; persist: Persist; clock: Clock;
+  client: SchoolClient;
+  persist: Persist;
+  clock: Clock;
   termId?: () => string | null;
-}
-
-interface Protocol {
-  fields: string[];
-  search?: NonNullable<RoomMeta['fields']>;
-  dicts: Record<string, string>;
-  action: string;
+  calendar?: () => Calendar | null;
 }
 
 interface CachedMeta {
+  v: 3;
   at: number;
   route: SchoolClient['route'];
-  protocol: Protocol;
+  term: string | null;
+  termStart: string | null;
+  weeks: number;
+  typeMap: Record<string, string>;
+  buildingRooms: Record<string, Room[]>;
   data: RoomMeta;
 }
 
-function validMeta(value: CachedMeta | null): value is CachedMeta {
-  const protocol = asRow(value?.protocol), data = asRow(value?.data);
-  const names = (list: unknown, building = false) => Array.isArray(list) && list.every(item =>
-    typeof item?.id === 'string' && typeof item.name === 'string' && (!building || typeof item.campusId === 'string'));
-  return !!protocol && !!data && Array.isArray(protocol.fields) && protocol.fields.every(field => typeof field === 'string') &&
-    typeof protocol.action === 'string' && !!asRow(protocol.dicts) && names(data.campuses) && names(data.buildings, true) && names(data.types);
+function validMeta(value: unknown): value is CachedMeta {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const c = value as Partial<CachedMeta>;
+  const data = c.data;
+  if (c.v !== 3 || typeof c.at !== 'number' || !data || typeof data !== 'object') return false;
+  if (!Array.isArray(data.campuses) || !Array.isArray(data.buildings) || !Array.isArray(data.types)) return false;
+  if (!c.typeMap || typeof c.typeMap !== 'object' || !c.buildingRooms || typeof c.buildingRooms !== 'object') return false;
+  const okName = (list: unknown[], building = false) =>
+    list.every(item =>
+      item && typeof item === 'object' &&
+      typeof (item as { id?: unknown }).id === 'string' &&
+      typeof (item as { name?: unknown }).name === 'string' &&
+      (!building || typeof (item as { campusId?: unknown }).campusId === 'string'));
+  return okName(data.campuses) && okName(data.buildings, true) && okName(data.types);
 }
 
-export function parseRoomProtocol(data: unknown): Protocol {
-  const search = new Map<string, string>();
-  const actions: string[] = [], fields = new Set<string>(), dicts: Record<string, string> = {};
-  const stack = [data];
-  while (stack.length) {
-    const value = stack.pop();
-    if (Array.isArray(value)) {
-      for (const v of value) stack.push(v);
-      continue;
-    }
-    const obj = asRow(value);
-    if (!obj) continue;
-    const name = fieldString(obj, 'name');
-    if (/^[A-Z][A-Z0-9_]+$/.test(name)) {
-      fields.add(name);
-      const label = fieldString(obj, 'caption', 'title', 'label');
-      if (label) search.set(name, label);
-      const url = fieldString(obj, 'dict', 'dictUrl', 'url');
-      if (/code/i.test(url) && url.includes('.do')) dicts[name] = url;
-    }
-    for (const [k, v] of Object.entries(obj)) {
-      if (typeof v === 'string' && v.endsWith('.do') && /^(url|action|actionUrl)$/.test(k) && !/code/i.test(v)) actions.push(v);
-      else if (v !== null && typeof v === 'object') stack.push(v);
-    }
+function inferCampusFromName(name: string, campuses: readonly { id: string; name: string }[]): string {
+  for (const c of campuses) {
+    const stem = c.name.replace(/(校区|校园)$/, '');
+    if (stem && name.includes(stem)) return c.id;
   }
-  // Replay fixtures use the already-extracted representation.
-  const flat = asRow(data);
-  if (Array.isArray(flat?.fields)) for (const f of flat.fields) if (typeof f === 'string') fields.add(f);
-  const flatDicts = asRow(flat?.dicts);
-  if (flatDicts) for (const [k, v] of Object.entries(flatDicts)) if (typeof v === 'string') dicts[k] = v;
-  if (Array.isArray(flat?.actions)) for (const a of flat.actions) if (typeof a === 'string') actions.push(a);
-  const action = actions.find(a => /\/cxkxjs\.do$/.test(a))
-    ?? actions.find(a => /(?:kxjscx|cxkxjas|jscx)\.do$/.test(a)) ?? 'kxjscx/cxkxjs.do';
-  return { fields: [...fields], dicts, action: modulePath(action),
-    search: [...fields].map(name => ({ name, label: search.get(name) ?? name })) };
+  return '';
 }
 
-function modulePath(path: string): string {
-  const url = new URL(path, `https://iedu.jlu.edu.cn${root}modules/`);
-  const target = new URL(url.href.replace(root + 'modules/modules/', root + 'modules/'));
-  requireRoomPath(target);
-  return target.pathname.startsWith(root) ? target.pathname.slice(root.length) : target.pathname;
+function normalizePeriods(q: RoomQuery, allowed: readonly number[]): number[] {
+  const raw = q.periodList?.length
+    ? [...new Set(q.periodList)].sort((a, b) => a - b)
+    : (() => {
+      const [first, last] = q.periods;
+      if (!Number.isInteger(first) || !Number.isInteger(last) || last < first) return [];
+      const out: number[] = [];
+      for (let n = first; n <= last; n++) out.push(n);
+      return out;
+    })();
+  const maxPeriod = allowed[allowed.length - 1] ?? 10;
+  if (!raw.length || raw.some(n => !allowed.includes(n))) {
+    throw new ParseError('rooms.query', `节次应在 1–${maxPeriod} 且起始不得晚于结束`);
+  }
+  return raw;
 }
 
-function field(protocol: Protocol, keys: string[]) {
-  return keys.find(k => protocol.fields.includes(k)) ?? keys[0]!;
-}
-
-export function roomForm(q: RoomQuery, protocol: Protocol, building: string, term: string | null): Record<string, string | number> {
-  const [start, end] = q.periods;
-  const out: Record<string, string | number> = {
-    [field(protocol, campusFields)]: q.campusId, [field(protocol, ['KXRQ', 'RQ', 'CXRQ', 'KXSJ'])]: q.date,
-    pageSize, pageNumber: 1,
-  };
-  const range = ['KSJC', 'QSJC', 'JSJC', 'ZZJC'].some(k => protocol.fields.includes(k));
-  const list = ['JC', 'KXJC', 'JCS'].find(k => protocol.fields.includes(k));
-  if (range || !list) {
-    out[field(protocol, ['KSJC', 'QSJC'])] = String(start);
-    out[field(protocol, ['JSJC', 'ZZJC'])] = String(end);
-  }
-  if (list) out[list] = ROOM_PERIODS.slice(start - 1, end).join(',');
-  if (building) out[field(protocol, buildingFields)] = building;
-  if (term && protocol.fields.includes('XNXQDM')) out.XNXQDM = term;
-  const conditions: { name: string; value: string; linkOpt: string; builder: string }[] = [];
-  function filter(name: string, value: string, builder = 'equal', suffix = '') {
-    out[name + suffix] = value;
-    conditions.push({ name, value, linkOpt: 'AND', builder });
-  }
-  if (q.roomType) filter(field(protocol, typeFields), q.roomType);
-  for (const [keys, min, max] of [[seatFields, q.minSeats, q.maxSeats], [examFields, q.minExamSeats, q.maxExamSeats]] as const) {
-    const name = field(protocol, keys);
-    if (min) filter(name, String(min), 'moreEqual', '_MIN');
-    if (max) filter(name, String(max), 'lessEqual', '_MAX');
-  }
-  for (const [name, value] of Object.entries(q.extra ?? {})) {
-    if (!protocol.fields.includes(name) || Object.hasOwnProperty.call(out, name) || name === 'querySetting') {
-      throw new ParseError('rooms.query', '未知或重复的教室筛选字段：' + name);
-    }
-    if (value) filter(name, value);
-  }
-  if (conditions.length) out.querySetting = JSON.stringify(conditions);
-  return out;
-}
-
-function validDate(value: string): boolean {
-  const ms = Date.parse(value);
-  return /^\d{4}-\d\d-\d\d$/.test(value) && Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === value;
-}
-
-function validate(q: RoomQuery) {
-  const [first, last] = q.periods;
-  if (!validDate(q.date)) throw new ParseError('rooms.query', '请选择有效日期');
-  if (!q.campusId) throw new ParseError('rooms.query', '请选择校区');
-  if (!ROOM_PERIODS.includes(first) || !ROOM_PERIODS.includes(last) || last < first) {
-    throw new ParseError('rooms.query', `节次应在 1–${ROOM_PERIODS[ROOM_PERIODS.length - 1]} 且起始不得晚于结束`);
-  }
+function validateSeats(q: RoomQuery) {
   for (const [min, max] of [[q.minSeats, q.maxSeats], [q.minExamSeats, q.maxExamSeats]]) {
-    if ([min, max].some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0)) || min && max && min > max) {
+    if ([min, max].some(v => v !== undefined && (!Number.isSafeInteger(v) || v < 0)) || (min && max && min > max)) {
       throw new ParseError('rooms.query', '座位数应为从小到大的非负整数');
     }
   }
-}
-
-export function parseRoom(row: Row, campus: string): Room | null {
-  const name = fieldString(row, 'JASMC', 'JSMC', 'MC', 'JASDM');
-  if (!name) return null;
-  const building = fieldString(row, 'JXLDM_DISPLAY', 'JXLMC', 'JZWMC', 'JXLDM');
-  const campusId = fieldString(row, ...campusFields) || campus;
-  const id = fieldString(row, 'JASDM', 'JSDM', 'WID') || JSON.stringify([campusId, building, name]);
-  const count = (keys: string[]) => {
-    const text = fieldString(row, ...keys), value = Number(text);
-    return text && Number.isFinite(value) ? Math.trunc(value) : null;
-  };
-  return { id, name, building, campusId, seats: count(seatFields), examSeats: count(examFields),
-    type: fieldString(row, 'JASLXDM_DISPLAY', 'JSLXDM_DISPLAY', 'JASLXMC', 'JSLXMC', 'JASLXDM') };
-}
-
-function dictionary(rows: Row[]): { id: string; name: string; campusId: string }[] {
-  return flatMap(rows, row => {
-    const id = fieldString(row, 'id', 'DM', 'code');
-    const name = fieldString(row, 'name', 'MC', 'text') || id;
-    return id ? [{ id, name, campusId: fieldString(row, ...campusFields, 'pId', 'parentId', 'campusId') }] : [];
-  });
 }
 
 export function createRoomsModule(ctx: Context) {
@@ -183,72 +103,212 @@ export function createRoomsModule(ctx: Context) {
   let stored: Promise<CachedMeta | null> | undefined;
   const days = new Map<string, { until: number; value: Promise<RoomDay[]> }>();
 
+  const ajaxHeaders = {
+    Accept: 'application/json, text/javascript, */*; q=0.01',
+    'X-Requested-With': 'XMLHttpRequest',
+    Origin: IEDU_ORIGIN,
+    Referer: IMNU_ROOM_ENDPOINTS.webUrl,
+  };
+
+  async function fetchJson<T>(method: 'GET' | 'POST', path: string, form?: Record<string, string | number>): Promise<T> {
+    const res = await ctx.client.request(method, IEDU_ORIGIN + path, {
+      headers: ajaxHeaders,
+      ...(form ? { form } : {}),
+      site: 'jwxt',
+      idempotent: true,
+    });
+    if (res.status !== 200) throw new NetworkError('http', '教务空教室接口请求失败', res.status);
+    try {
+      return JSON.parse(res.text()) as T;
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new ParseError('rooms', '教务空教室接口返回的内容不是 JSON，请稍后再试。');
+      throw error;
+    }
+  }
+
+  async function fetchAllPages(
+    formInput: Parameters<typeof buildImnuRoomForm>[0],
+    typeMap: Readonly<Record<string, string>>,
+    campusId: string,
+  ): Promise<Room[]> {
+    const result = new Map<string, Room>();
+    const seen = new Set<string>();
+    let expectedTotal: number | null = null;
+    let expectedPages: number | null = null;
+
+    for (let pageNumber = 1; pageNumber <= MAX_PAGES; pageNumber++) {
+      const form = buildImnuRoomForm({ ...formInput, pageSize: PAGE_SIZE, pageNumber });
+      const raw = await fetchJson<unknown>('POST', IMNU_ROOM_ENDPOINTS.query, form);
+      const page = parseImnuRoomPage(raw);
+      if (page.invalid > 0) throw new ParseError('rooms.query', '教室记录格式异常，无法确认查询结果');
+      if (expectedTotal === null && page.total !== null) expectedTotal = page.total;
+      if (expectedPages === null && page.totalPages !== null && page.totalPages > 0) expectedPages = page.totalPages;
+
+      const before = seen.size;
+      for (const row of page.rows) {
+        const room = parseImnuRoomRow(row, typeMap, campusId);
+        if (!room) throw new ParseError('rooms.query', '教室记录格式异常，无法确认查询结果');
+        seen.add(room.id);
+        result.set(room.id, room);
+      }
+
+      if (expectedTotal === null && seen.size - before < page.rows.length) {
+        throw new ParseError('rooms.query', '教室记录分页重复，无法确认查询结果');
+      }
+      if (expectedTotal !== null) {
+        if (seen.size >= expectedTotal) break;
+        if (seen.size === before || (expectedPages !== null && pageNumber >= expectedPages && seen.size < expectedTotal)) {
+          throw new ParseError('rooms.query', '教室记录未获取完整，无法确认查询结果');
+        }
+      } else if (page.rows.length < PAGE_SIZE) {
+        break;
+      } else if (seen.size === before) {
+        throw new ParseError('rooms.query', '教室记录未获取完整，无法确认查询结果');
+      }
+      if (pageNumber === MAX_PAGES && (expectedTotal === null || seen.size < expectedTotal)) {
+        throw new ParseError('rooms.query', '教室记录未获取完整，无法确认查询结果');
+      }
+    }
+    return [...result.values()];
+  }
+
   async function loadMeta(): Promise<CachedMeta> {
     const { client, clock, persist } = ctx;
+    const currentTerm = ctx.termId?.() ?? null;
     const old = cached ?? await (stored ?? persist.get<CachedMeta>(ROOM_META_KEY));
-    if (validMeta(old) && old.route === client.route && clock.now().getTime() - old.at < ROOM_META_TTL_MS) return old;
-    const raw = await client.emap(APP, 'modules/kxjscx.do').catch((error: unknown) => {
-      if (!(error instanceof NetworkError) || ![400, 404, 405, 415].includes(error.status ?? 0)) throw error;
-      return client.emap(APP, roomMetaGet);
+    if (
+      validMeta(old) &&
+      old.route === client.route &&
+      clock.now().getTime() - old.at < ROOM_META_TTL_MS &&
+      (!currentTerm || !old.term || old.term === currentTerm)
+    ) {
+      return old;
+    }
+
+    const htmlRes = await client.request('GET', IEDU_ORIGIN + IMNU_ROOM_ENDPOINTS.entry, {
+      headers: { Accept: 'text/html,*/*;q=0.8', Referer: IEDU_ORIGIN + '/admin/' },
+      site: 'jwxt',
+      idempotent: true,
     });
-    const protocol = parseRoomProtocol(raw);
-    async function code(keys: string[], form?: Record<string, string>) {
-      const key = keys.find(k => protocol.dicts[k]);
-      if (!key) return [];
-      const path = modulePath(protocol.dicts[key]!);
-      let data: unknown;
-      if (path.startsWith('/jwapp/code/')) {
-        // The kxjas metadata request has already entered the app. Global EMAP
-        // dictionaries are outside /jwapp/sys, so they use its established session.
-        const origin = 'https://iedu.jlu.edu.cn';
-        const options: TransportOptions = { site: 'jwxt', form: form ?? {}, idempotent: true, emapScope: 'rooms',
-          headers: { Referer: origin + root + '*default/index.do', Origin: origin, 'X-Requested-With': 'XMLHttpRequest' } };
-        const r = await client.request('POST', origin + path, options);
-        if (r.status !== 200) throw new NetworkError('http', '教室字典请求失败', r.status);
-        try { data = r.json(); } catch (error) {
-          if (!(error instanceof SyntaxError)) throw error;
-          throw new ParseError('rooms', '教室字典返回的内容不是 JSON，请稍后再试。');
-        }
-      } else {
-        data = await client.emap(APP, path, form);
+    if (htmlRes.status !== 200) throw new NetworkError('http', '无法加载空教室查询页面', htmlRes.status);
+    const entry = parseImnuRoomEntryHtml(htmlRes.text());
+    const term = entry.term ?? currentTerm ?? '';
+
+    const periodsTask = term
+      ? fetchJson<unknown>('GET', IMNU_ROOM_ENDPOINTS.periods(term, '')).then(parseImnuRoomPeriods).catch(() => [...IMNU_DEFAULT_PERIODS])
+      : Promise.resolve([...IMNU_DEFAULT_PERIODS]);
+
+    const liveCal = ctx.calendar?.();
+    const calTask: Promise<{ termStart: string | null; weeks: number }> =
+      liveCal?.termStart
+        ? Promise.resolve({ termStart: liveCal.termStart, weeks: liveCal.weeks || 20 })
+        : term
+          ? fetchJson<unknown>('GET', IMNU_ROOM_ENDPOINTS.calendar(term))
+            .then(raw => {
+              const parsed = parseImnuCalendarAndPeriods(raw, term);
+              return { termStart: parsed.calendar.termStart, weeks: parsed.calendar.weeks || 20 };
+            })
+            .catch(() => ({ termStart: null, weeks: entry.availableWeeks[entry.availableWeeks.length - 1] ?? 20 }))
+          : Promise.resolve({ termStart: null, weeks: entry.availableWeeks[entry.availableWeeks.length - 1] ?? 20 });
+
+    const [periods, calInfo, campusCatalogs] = await Promise.all([
+      periodsTask,
+      calTask,
+      Promise.all(entry.campuses.map(async campus => [
+        campus.id,
+        await fetchAllPages({ campusId: campus.id }, entry.typeMap, campus.id),
+      ] as const)),
+    ]);
+
+    const buildingRooms: Record<string, Room[]> = {};
+    const buildingsMap = new Map<string, { id: string; name: string; campusId: string; special?: boolean; roomCount?: number }>();
+
+    for (const [campusId, rooms] of campusCatalogs) {
+      const grouped = new Map<string, { name: string; rooms: Room[] }>();
+      for (const room of rooms) {
+        const bId = room.buildingId || room.building;
+        if (!bId) continue;
+        const bucket = grouped.get(bId) ?? { name: room.building || bId, rooms: [] };
+        bucket.rooms.push(room);
+        grouped.set(bId, bucket);
       }
-      return dictionary(requireRows(data, path).rows);
-    }
-    const [campusRows, allBuildings, types] = await Promise.all([code(campusFields), code(buildingFields), code(typeFields)]);
-    const knownCampuses = campusRows.length ? campusRows.map(({ id, name }) => ({ id, name })) : campuses;
-    const ids = new Set(knownCampuses.map(c => c.id));
-    const buildings = new Map(allBuildings.map(b => [b.id, b]));
-    for (const b of buildings.values()) {
-      if (ids.has(b.campusId)) continue;
-      b.campusId = knownCampuses.find(c => b.name.startsWith(c.name.replace(/(校区|校园)$/, '')))?.id ?? '';
-    }
-    for (const parent of buildingParentFields) {
-      if (!buildingFields.some(key => protocol.dicts[key])) break;
-      if (buildings.size && [...buildings.values()].every(b => b.campusId)) break;
-      const perCampus = await Promise.all(knownCampuses.map(async c => {
-        try {
-          return [c.id, await code(buildingFields, { [parent]: c.id })] as const;
-        } catch (error) {
-          if (!(error instanceof NetworkError) || error.kind !== 'http' || error.status !== 400 && error.status !== 422) throw error;
-          return [c.id, []] as const;
+      for (const [bId, bucket] of grouped) {
+        const existing = buildingRooms[bId];
+        if (!existing) {
+          buildingRooms[bId] = bucket.rooms;
+          buildingsMap.set(bId, {
+            id: bId,
+            name: bucket.name,
+            campusId,
+            special: isNonStudyBuilding(bucket.name, bucket.rooms),
+            roomCount: bucket.rooms.length,
+          });
+        } else {
+          // 理论上楼宇唯一属于单个校区；若遇到跨校区重用 ID，则保留更多教室所属校区
+          if (bucket.rooms.length > existing.length) {
+            buildingRooms[bId] = bucket.rooms;
+            buildingsMap.set(bId, {
+              id: bId,
+              name: bucket.name,
+              campusId,
+              special: isNonStudyBuilding(bucket.name, bucket.rooms),
+              roomCount: bucket.rooms.length,
+            });
+          }
         }
-      }));
-      // A dictionary that ignored the filter returns the same buildings for several campuses.
-      const owner = new Map<string, string>();
-      for (const [campus, scoped] of perCampus) for (const b of scoped) {
-        owner.set(b.id, owner.has(b.id) && owner.get(b.id) !== campus ? '' : campus);
-        if (!buildings.has(b.id)) buildings.set(b.id, { ...b, campusId: ids.has(b.campusId) ? b.campusId : '' });
       }
-      for (const b of buildings.values()) b.campusId ||= owner.get(b.id) ?? '';
     }
-    const result: CachedMeta = { at: clock.now().getTime(), route: client.route, protocol,
-      data: { campuses: knownCampuses, buildings: [...buildings.values()], types: types.map(({ id, name }) => ({ id, name })), fields: protocol.search } };
+
+    for (const b of entry.buildings) {
+      if (buildingsMap.has(b.id)) continue;
+      const inferred = inferCampusFromName(b.name, entry.campuses);
+      if (!inferred) continue;
+      buildingsMap.set(b.id, {
+        id: b.id,
+        name: b.name,
+        campusId: inferred,
+        special: NON_STUDY_BUILDING_RE.test(b.name),
+        roomCount: 0,
+      });
+    }
+
+    const types = entry.types.length
+      ? entry.types
+      : Object.entries(IMNU_ROOM_TYPES).map(([id, name]) => ({ id, name }));
+
+    const result: CachedMeta = {
+      v: 3,
+      at: clock.now().getTime(),
+      route: client.route,
+      term: term || null,
+      termStart: calInfo.termStart,
+      weeks: calInfo.weeks,
+      typeMap: entry.typeMap,
+      buildingRooms,
+      data: {
+        campuses: entry.campuses,
+        buildings: [...buildingsMap.values()],
+        types,
+        periods,
+        ...(term ? { term } : {}),
+        weeks: calInfo.weeks,
+        ...(entry.availableWeeks.length ? { availableWeeks: entry.availableWeeks } : {}),
+      },
+    };
     await persist.set(ROOM_META_KEY, result);
     return result;
   }
 
   function metadata() {
-    if (cached?.route === ctx.client.route && ctx.clock.now().getTime() - cached.at < ROOM_META_TTL_MS) return Promise.resolve(cached);
+    const currentTerm = ctx.termId?.() ?? null;
+    if (
+      cached &&
+      cached.route === ctx.client.route &&
+      ctx.clock.now().getTime() - cached.at < ROOM_META_TTL_MS &&
+      (!currentTerm || !cached.term || cached.term === currentTerm)
+    ) {
+      return Promise.resolve(cached);
+    }
     if (pending) return pending;
     const task = loadMeta().then(value => {
       if (pending === task) cached = value;
@@ -257,83 +317,127 @@ export function createRoomsModule(ctx: Context) {
     return pending = task;
   }
 
-  async function list(q: RoomQuery, building: string, info: CachedMeta): Promise<Room[]> {
-    const roomType = info.data.types.find(type => type.name === q.roomType || type.id === q.roomType);
-    const form = roomForm({ ...q, roomType: roomType?.id ?? q.roomType }, info.protocol, building, ctx.termId?.() ?? null);
-    const target = info.data.buildings.find(b => b.id === building);
-    const result = new Map<string, Room>();
-    const key = /\/([^/]+)\.do/.exec(info.protocol.action)?.[1] ?? 'cxkxjs';
-    let total: number | null = null;
-    const records = new Set<string>();
-    for (let n = 1; ; n++) {
-      const page = requireRows(await ctx.client.emap(APP, info.protocol.action, { ...form, pageNumber: n }), key);
-      total ??= page.total;
-      const before = records.size;
-      if (page.invalid) throw new ParseError('rooms.query', '教室记录格式异常，无法确认查询结果');
-      for (const row of page.rows) {
-        const room = parseRoom(row, q.campusId);
-        if (!room) throw new ParseError('rooms.query', '教室记录格式异常，无法确认查询结果');
-        const recordId = fieldString(row, 'WID') || JSON.stringify([room.campusId, room.id]);
-        records.add(recordId);
-        const buildingId = fieldString(row, ...buildingFields);
-        if (room.campusId !== q.campusId) continue;
-        if (building && (buildingId ? buildingId !== building : target && !!room.building && room.building !== target.name)) continue;
-        if (!roomMatches(room, q, roomType?.name ?? roomType?.id) &&
-            !(room.type === roomType?.id && roomMatches(room, { ...q, roomType: undefined }))) continue;
-        if (Object.entries(q.extra ?? {}).some(([name, value]) => value && row[name] != null && fieldString(row, name) !== value)) continue;
-        if (q.excludeSpecial && special.test(room.type + ' ' + room.name)) continue;
-        result.set(room.id, room);
-      }
-      if (total === null && records.size - before < page.rows.length) {
-        throw new ParseError('rooms.query', '教室记录分页重复，无法确认查询结果');
-      }
-      if (total !== null ? records.size >= total : page.rows.length < pageSize) break;
-      if (records.size === before) throw new ParseError('rooms.query', '教室记录未获取完整，无法确认查询结果');
-    }
-    return [...result.values()];
+  function effectiveCalendar(info: CachedMeta): Pick<Calendar, 'termStart' | 'weeks'> | null {
+    const live = ctx.calendar?.();
+    if (live?.termStart) return { termStart: live.termStart, weeks: live.weeks || info.weeks || 20 };
+    if (info.termStart) return { termStart: info.termStart, weeks: info.weeks || 20 };
+    return null;
   }
 
   const module: SuperJLU['rooms'] = {
     async meta() { return (await metadata()).data; },
     async query(q) {
-      validate(q);
+      if (!q.campusId) throw new ParseError('rooms.query', '请选择校区');
+      validateSeats(q);
       const info = await metadata();
-      const buildings = q.buildingIds?.length ? [...new Set(q.buildingIds)] : [''];
-      const batches = await Promise.all(buildings.map(id => list(q, id, info)));
-      return [...new Map(flatMap(batches, batch => batch).map(room => [room.id, room])).values()];
+      const allowedPeriods = info.data.periods?.length ? info.data.periods : ROOM_PERIODS;
+      const periods = normalizePeriods(q, allowedPeriods);
+      const maxWeeks = effectiveCalendar(info)?.weeks ?? info.weeks ?? 20;
+
+      let weeks: number[];
+      let weekdays: number[];
+      if (q.weeks?.length || q.weekdays?.length) {
+        weeks = [...new Set(q.weeks ?? [])].filter(w => Number.isInteger(w) && w >= 1 && w <= Math.max(maxWeeks, 30)).sort((a, b) => a - b);
+        weekdays = [...new Set(q.weekdays ?? [])].filter(d => Number.isInteger(d) && d >= 1 && d <= 7).sort((a, b) => a - b);
+        if (!weeks.length) throw new ParseError('rooms.query', '请至少选择一个周次');
+        if (!weekdays.length) throw new ParseError('rooms.query', '请至少选择一个星期');
+      } else {
+        if (!q.date) throw new ParseError('rooms.query', '请选择有效日期');
+        const resolved = dateToImnuWeekDay(q.date, effectiveCalendar(info));
+        weeks = [resolved.week];
+        weekdays = [resolved.weekday];
+      }
+
+      const typeEntry = q.roomType
+        ? info.data.types.find(t => t.id === q.roomType || t.name === q.roomType)
+        : undefined;
+      const buildingIds = q.buildingIds?.length ? [...new Set(q.buildingIds)] : [];
+
+      const rawRooms = await fetchAllPages(
+        {
+          campusId: q.campusId,
+          buildingIds,
+          weeks,
+          weekdays,
+          periods,
+          minSeats: q.minSeats,
+          maxSeats: q.maxSeats,
+          roomTypeCode: typeEntry?.id ?? (q.roomType && Object.prototype.hasOwnProperty.call(info.typeMap, q.roomType) ? q.roomType : undefined),
+          keyword: q.keyword,
+        },
+        info.typeMap,
+        q.campusId,
+      );
+
+      const buildingSet = buildingIds.length ? new Set(buildingIds) : null;
+      const keyword = q.keyword?.trim().toLowerCase() ?? '';
+      return rawRooms.filter(room => {
+        if (room.campusId !== q.campusId) return false;
+        if (buildingSet && (!room.buildingId || !buildingSet.has(room.buildingId))) return false;
+        if (!roomMatches(room, q, typeEntry?.name ?? typeEntry?.id)) return false;
+        if (q.excludeSpecial && room.special) return false;
+        if (keyword && !room.name.toLowerCase().includes(keyword) && !room.building.toLowerCase().includes(keyword)) return false;
+        return true;
+      });
     },
+
     async day(date, buildingId) {
-      if (!validDate(date)) throw new ParseError('rooms.day', '请选择有效日期');
+      if (!validImnuDate(date)) throw new ParseError('rooms.day', '请选择有效日期');
       const info = await metadata();
       const building = info.data.buildings.find(b => b.id === buildingId);
       if (!building?.campusId) throw new ParseError('rooms.day', '无法确定教学楼所在校区');
-      const key = JSON.stringify([ctx.client.route, date, buildingId]);
+      const { week, weekday } = dateToImnuWeekDay(date, effectiveCalendar(info));
+      const allPeriods = info.data.periods?.length ? info.data.periods : ROOM_PERIODS;
+
+      const cacheKey = JSON.stringify([ctx.client.route, info.term ?? '', week, weekday, buildingId]);
       const now = ctx.clock.now().getTime();
-      const cached = days.get(key);
-      if (cached && cached.until > now) return cached.value;
-      for (const [old, record] of days) if (record.until <= now) days.delete(old);
-      const value = (async () => {
-        const free = new Map<string, number[]>();
-        // Match the v1 batch size. One-period queries preserve exact occupancy.
-        for (let i = 0; i < ROOM_PERIODS.length; i += 4) {
-          const batch = ROOM_PERIODS.slice(i, i + 4);
-          const rows = await Promise.all(batch.map(period => list({ date, campusId: building.campusId, periods: [period, period] }, buildingId, info)));
-          for (let j = 0; j < batch.length; j++) for (const room of rows[j]!) {
-            const known = free.get(room.id) ?? [];
-            known.push(batch[j]!);
-            free.set(room.id, known);
+      const hit = days.get(cacheKey);
+      if (hit && hit.until > now) return hit.value;
+      for (const [k, entry] of days) if (entry.until <= now) days.delete(k);
+
+      const task = (async (): Promise<RoomDay[]> => {
+        const freePeriodsByRoom = new Map<string, Set<number>>();
+        const roomsById = new Map<string, Room>();
+        for (const room of info.buildingRooms[buildingId] ?? []) {
+          roomsById.set(room.id, room);
+        }
+
+        for (let i = 0; i < allPeriods.length; i += 4) {
+          const batch = allPeriods.slice(i, i + 4);
+          const batchRooms = await Promise.all(
+            batch.map(period =>
+              fetchAllPages(
+                { campusId: building.campusId, buildingIds: [buildingId], weeks: [week], weekdays: [weekday], periods: [period] },
+                info.typeMap,
+                building.campusId,
+              )),
+          );
+          for (let j = 0; j < batch.length; j++) {
+            const p = batch[j]!;
+            for (const room of batchRooms[j]!) {
+              if (!roomsById.has(room.id)) roomsById.set(room.id, room);
+              const set = freePeriodsByRoom.get(room.id) ?? new Set<number>();
+              set.add(p);
+              freePeriodsByRoom.set(room.id, set);
+            }
           }
         }
-        return [...free].map(([roomId, periods]) => {
-          const available = new Set(periods);
-          return { roomId, busy: ROOM_PERIODS.filter(n => !available.has(n)) };
+
+        return [...roomsById.values()].map(room => {
+          const free = freePeriodsByRoom.get(room.id);
+          return {
+            roomId: room.id,
+            busy: free ? allPeriods.filter(p => !free.has(p)) : [...allPeriods],
+            room,
+          };
         });
       })().catch(error => {
-        if (days.get(key)?.value === value) days.delete(key);
+        if (days.get(cacheKey)?.value === task) days.delete(cacheKey);
         throw error;
       });
-      days.set(key, { until: now + 300_000, value });
-      return value;
+
+      days.set(cacheKey, { until: now + DAY_CACHE_TTL_MS, value: task });
+      return task;
     },
   };
 
@@ -347,7 +451,9 @@ export function createRoomsModule(ctx: Context) {
       try {
         const result = await reading;
         if (stored === reading && !pending && validMeta(result)) cached = result;
-      } finally { if (stored === reading) stored = undefined; }
+      } finally {
+        if (stored === reading) stored = undefined;
+      }
     },
     async clearMeta() {
       try { await pending; } finally {

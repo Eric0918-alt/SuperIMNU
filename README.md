@@ -3,7 +3,7 @@
 > 内蒙古师范大学（IMNU）macOS 原生教务助手 —— 窗口与顶部菜单栏常驻，离线秒开。
 
 > [!NOTE]
-> **SuperIMNU** 基于 MIT 开源项目 [SuperJLU-atlas](https://github.com/sweetcornna/SuperJLU-atlas)（原项目 [SuperJLU](https://github.com/Runa-Asahi/SuperJLU)，作者 [@Runa-Asahi](https://github.com/Runa-Asahi)）裁剪改写，专为 **macOS 13+** 与**内蒙古师范大学教务系统（`jwxt.imnu.edu.cn` / `auth.imnu.edu.cn`）**定制。非内蒙古师范大学官方应用。
+> **SuperIMNU** 专为 **macOS 13+** 与**内蒙古师范大学教务系统（`jwxt.imnu.edu.cn` / `auth.imnu.edu.cn`）**定制开发，非内蒙古师范大学官方应用。
 
 ---
 
@@ -24,6 +24,10 @@
 - **学业进程与培养方案**
   - 对接内师大教务「学业进程」（按培养方案课组树），直观展示已修 / 毕业要求总学分、完成度进度条与各课组学分差额。
   - 展开课组即可查看每门课程的成绩、学分、修读学期与教务原始完成状态，支持按「已修 / 在修 / 未修 / 未通过」快速筛选。
+- **空教室查询与楼宇当日占用**
+  - 对接内师大教务空教室查询（赛罕 / 盛乐两校区，1–10 节），支持「按日期查（校历自动换算周次星期）」与「按周次 + 星期多选求交集」双模式。
+  - 自动按校区过滤教学楼并支持收藏置顶、最少座位筛选与排除机房/实验室/操场等专用场地；结果区支持关键词与教室类型即时筛选。
+  - 支持从查询结果或楼宇快捷入口直达「楼宇当日 1–10 节占用矩阵」（含全天占用教室、同校区切楼宇、切日期、点击任意教室查看空闲时段摘要，5 分钟内存缓存）。
 - **学院历史通知栏（免登录直连）**
   - 收录计算机科学技术学院官网全部 10 个核心栏目（通知公告、学院动态、本科/研究生/继续教育、科学研究、党团建设、公共资源、师资名录/队伍），全量翻页抓取并按时间正序/倒序排列。
   - 本地永久归档：官网列表撤下的公示自动标为「已下架」不删除；支持手动限速回溯历史文章编号（可随时暂停续扫）及可选互联网档案馆（`web.archive.org`）快照补充。
@@ -39,7 +43,8 @@
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `⌘1` / `⌘2` / `⌘3` / `⌘4` / `⌘5` / `⌘6` | 切换至 **课表 / 成绩 / 考试 / 学业 / 通知 / 更多** |
+| `⌘1` / `⌘2` / `⌘3` / `⌘4` / `⌘5` / `⌘6` / `⌘7` | 切换至 **课表 / 成绩 / 考试 / 学业 / 教室 / 通知 / 更多** |
+| `⌘Enter` | 在「教室」页立即查询空教室 |
 | `⌘R` | 立即同步教务数据 |
 | `⌘,` | 打开「更多（设置）」 |
 | `⌘W` | 关闭主窗口（顶部菜单栏继续常驻） |
@@ -83,4 +88,4 @@ xcodebuild -project apps/apple/SuperIMNU.xcodeproj -scheme SuperIMNU-macOS \
 
 ## 开源许可
 
-本项目采用 [MIT License](LICENSE) 开源，感谢原作者 [@Runa-Asahi](https://github.com/Runa-Asahi)（[SuperJLU](https://github.com/Runa-Asahi/SuperJLU)）与 [SuperJLU-atlas](https://github.com/sweetcornna/SuperJLU-atlas) 项目的优秀架构设计。
+本项目采用 [MIT License](LICENSE) 开源，由 [@Eric0918-alt](https://github.com/Eric0918-alt) 维护。

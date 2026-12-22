@@ -160,7 +160,7 @@ function Summary({ t, preview, scheme, rule, terms, term, gradeCount }: { t: Gra
             <span>工学学士学位参考：必修课平均学分绩点 <strong class="num">{fmtGpa(reqStats.gpa)}</strong>（要求 ≥ {reqThreshold.toFixed(1)}，共 {reqStats.courses} 门）</span>
           </p>
         )}
-        {wantNew && <p class="gr-warn"><Icon name="alert" size="sm" />「吉大新版」细则待提供，现按「{RULE_SHORT[rule]}」计算。</p>}
+        {wantNew && <p class="gr-warn"><Icon name="alert" size="sm" />新版规则细则待提供，现按「{RULE_SHORT[rule]}」计算。</p>}
         {exCount > 0 && (
           <p><button type="button" class="gr-link" onClick={() => openExcluded(x!, st.grades)}>未计入 {exCount} 门：{groups.filter(g => g.reason !== 'unparseable').map(g => ({ 'not-selected': '方案未选', 'pass-fail': '通过制', 'zero-credit': '0 学分', unparseable: '' } as Record<ExcludeReason, string>)[g.reason] + ' ' + g.keys.length).join('、')}<Icon name="chevron-right" size="sm" /></button></p>
         )}
