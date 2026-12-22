@@ -7,10 +7,10 @@ import type { Row } from './rows.ts';
 export interface PlanCourse {
   code: string; name: string; credit: number; hours: string; nature: string; category: string;
   term: string; examType: string; dept: string; group: string; groupCode: string;
-  substituteFrom: string; substituteTo: string; score: string; statusRaw: string; selected: string;
+  substituteFrom: string; substituteTo: string; score: string; point?: string; statusRaw: string; selected: string;
   flagStatus?: ReturnType<typeof displayedPlanStatus>;
 }
-export interface PlanNode { code: string; name: string; parent: string; required: number | null; earned: number | null; nature: string }
+export interface PlanNode { code: string; name: string; parent: string; required: number | null; earned: number | null; inProgress?: number | null; nature: string }
 export interface PlanData { courses: PlanCourse[]; nodes: PlanNode[]; fetchedAt: string }
 export interface CompletionData {
   plan: string; totalRequired: number; totalEarned: number; groups: PlanNode[]; fetchedAt: string;
@@ -45,6 +45,7 @@ export function normalizePlan(rows: Row[]): PlanCourse[] {
       hours: fields(row, 'XS', 'ZXS', 'KCZXS'), nature: fields(row, 'KCXZDM', 'KCXZ'), category: fields(row, 'KCLBDM', 'KCLB'),
       term: fields(row, 'XNXQDM', 'XNXQ', 'JYXDXQ', 'XDXQ', 'JYXDXNXQ', 'KKXQ'), examType: fields(row, 'KSLXDM', 'KSLX'),
       dept: fields(row, 'KKDWDM', 'KKYXDM', 'KKDW'), group, score: fields(row, 'ZCJ', 'CJ', 'XSZCJMC', 'ZZCJ', 'ZSCJ'),
+      point: fields(row, 'JD', 'XFJD', 'KCJD'),
       selected: fields(row, 'SFXK'), substituteFrom: first(row, 'RDKCH') || fields(row, 'RDKCH'),
       substituteTo: first(row, 'TDKCH') || fields(row, 'TDKCH'),
       statusRaw: planStatus(row) }];

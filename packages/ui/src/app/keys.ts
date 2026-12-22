@@ -1,7 +1,8 @@
 // 键盘快捷键：全局（切 tab、同步、设置、返回、关闭浮层）+ 当前页注册的局部快捷键。
 import { nav, goTab, back as navBackFn, push } from './nav.ts';
 import { closeTop, anyOverlay } from './overlay.ts';
-import { TAB_IDS, type TabId } from './router.ts';
+import type { TabId } from './router.ts';
+import { TABS } from './tabs.tsx';
 import { toast, errorText } from './toast.ts';
 import { SYNC_TOAST, syncAll } from './syncResult.ts';
 
@@ -12,8 +13,8 @@ export function registerKeys(tab: TabId, h: Handler): () => void {
   set.add(h);
   return () => { set.delete(h); };
 }
-/** 侧边栏顺序：⌘/Ctrl + 1…7 */
-export const SHORTCUT_ORDER: TabId[] = ['schedule', 'grades', 'exams', 'notices', 'more'];
+/** 侧边栏顺序：⌘/Ctrl + 1…N（随当前可见 tab 动态变化） */
+export const shortcutOrder = (): TabId[] => TABS.value.map(t => t.id);
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
 export async function runCommand(name: string) {
@@ -21,7 +22,10 @@ export async function runCommand(name: string) {
     toast('正在同步教务数据…', { key: SYNC_TOAST });
     await syncAll(errorText);
   } else if (name === 'settings') goTab('more');
-  else if (name.startsWith('open-tab:')) { const t = name.slice(9); if ((TAB_IDS as readonly string[]).includes(t)) goTab(t as TabId); }
+  else if (name.startsWith('open-tab:')) {
+    const t = name.slice(9);
+    if (TABS.value.some(x => x.id === t)) goTab(t as TabId);
+  }
 }
 
 export function startKeys(isMac: boolean) {
@@ -29,7 +33,10 @@ export function startKeys(isMac: boolean) {
     if (e.defaultPrevented || e.isComposing) return;
     const mod = isMac ? e.metaKey : e.ctrlKey;
     if (e.key === 'Escape') { if (closeTop()) e.preventDefault(); return; }
-    if (mod && !e.shiftKey && !e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); goTab(SHORTCUT_ORDER[+e.key - 1]!); return; }
+    if (mod && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+      const target = TABS.value[+e.key - 1];
+      if (target) { e.preventDefault(); goTab(target.id); return; }
+    }
     if (mod && (e.key === 'r' || e.key === 'R') && !e.shiftKey) { e.preventDefault(); void runCommand('sync'); return; }
     if (mod && e.key === ',') { e.preventDefault(); goTab('more'); return; }
     if ((mod && e.key === '[') || (e.altKey && e.key === 'ArrowLeft')) { if (!anyOverlay() && navBackFn()) e.preventDefault(); return; }

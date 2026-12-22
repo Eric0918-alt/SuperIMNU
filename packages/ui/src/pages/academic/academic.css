@@ -1,6 +1,9 @@
 /* 学业页（按页懒加载：dist/pages/academic.css） */
 .academic .card+.card,.academic .banner+.card,.academic .card+.ac-tree{margin-top:var(--sp-4)}
 .ac-card-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);margin-bottom:var(--sp-3)}
+.ac-ogpa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:var(--sp-2-5);margin:0}
+.ac-ogpa-item{display:flex;flex-direction:column;gap:4px;padding:var(--sp-3-5);border-radius:var(--r-field);background:var(--bg-sunken);border:1px solid var(--glass-border);min-width:0}
+.ac-ogpa-item dd{margin:0;font:600 1.375rem/1.15 var(--font-serif);letter-spacing:-.02em;color:var(--ink)}
 .ac-sum{display:flex;flex-direction:column;gap:var(--sp-4);background:var(--hero),var(--surface)}
 .ac-sum-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-4);flex-wrap:wrap}
 .ac-sum-side{display:flex;align-items:center;gap:var(--sp-3);margin-left:auto}
@@ -11,21 +14,9 @@
 .ac-sum-prog{display:flex;align-items:center;gap:var(--sp-3)}
 .ac-sum-prog .progress{flex:1;min-width:0;height:8px;color:var(--accent-fill)}
 .ac-inprog{flex:none;white-space:nowrap}
+.ac-sum-note{margin-top:calc(var(--sp-2) * -1)}
 html[data-big-text] .ac-sum-prog{flex-wrap:wrap}
 html[data-big-text] .ac-sum-big{font-size:2rem}
-.ac-ogpa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--sp-2-5);margin:0 0 var(--sp-3-5)}
-.ac-ogpa-item{display:flex;flex-direction:column;gap:4px;padding:var(--sp-3-5);border-radius:var(--r-field);background:var(--bg-sunken);border:1px solid var(--glass-border);min-width:0}
-.ac-ogpa-item dd{margin:0;font:600 1.375rem/1.15 var(--font-serif);letter-spacing:-.02em;color:var(--ink)}
-.ac-job{display:flex;flex-direction:column;gap:var(--sp-3);margin-bottom:var(--sp-3)}
-.ac-job .progress{color:var(--accent-fill)}
-.ac-job-row{display:flex;align-items:flex-start;gap:var(--sp-3)}
-.ac-job-icon{color:var(--accent);margin-top:2px}
-.ac-job-icon.warn{color:var(--warn)}
-.ac-job-text{display:flex;flex-direction:column;gap:2px;min-width:0}
-.ac-unknown{background:var(--warn-soft);border-color:transparent}
-.ac-unknown .ac-job-text .ink2{color:var(--ink)}
-.ac-job-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
-html[data-form=mobile] .ac-job-actions{display:grid;grid-template-columns:1fr}
 .ac-tree{margin-top:var(--l-section-gap)}
 .ac-tree-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2);margin:0 0 var(--sp-3);padding:0 var(--sp-1)}
 .ac-tree-head .seg{max-width:100%;overflow-x:auto}

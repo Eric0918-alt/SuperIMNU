@@ -1,6 +1,9 @@
 // Tab 注册表：id、文案、图标、移动端位置、懒加载入口。后续页面 Agent 只改 pages/<id>/index.tsx，不必动这里。
 import type { ComponentType } from 'preact';
+import { computed } from '@preact/signals';
+import { ACADEMIC_READY } from '../../../core/src/academic/ready.ts';
 import type { IconName } from '../tokens.ts';
+import { state } from './context.ts';
 import type { Route, TabId } from './router.ts';
 import * as SchedulePage from '../pages/schedule/index.tsx';
 
@@ -18,7 +21,7 @@ export interface PageModule {
 }
 export interface TabDef { id: TabId; label: string; icon: IconName; mobile: 'tab' | 'more'; load(): Promise<PageModule> }
 
-export const ENABLED_TABS: readonly TabId[] = ['schedule', 'grades', 'exams', 'notices', 'more'];
+export const ENABLED_TABS: readonly TabId[] = ['schedule', 'grades', 'exams', 'academic', 'notices', 'more'];
 
 const ALL_TABS: TabDef[] = [
   { id: 'schedule', label: '课表', icon: 'schedule', mobile: 'tab', load: () => Promise.resolve(SchedulePage) },
@@ -30,7 +33,11 @@ const ALL_TABS: TabDef[] = [
   { id: 'more', label: '更多', icon: 'more', mobile: 'tab', load: () => import('../pages/more/index.tsx') },
 ];
 
-export const TABS: TabDef[] = ALL_TABS.filter(t => ENABLED_TABS.includes(t.id));
+export { ACADEMIC_READY } from '../../../core/src/academic/ready.ts';
+export const isAcademicVisible = () => ACADEMIC_READY || (typeof __SJ_DEV__ !== 'undefined' && __SJ_DEV__) || !!state.value?.demo;
+export const TABS = computed<TabDef[]>(() =>
+  ALL_TABS.filter(t => ENABLED_TABS.includes(t.id) && (t.id !== 'academic' || isAcademicVisible())),
+);
 export const tabDef = (id: TabId) => ALL_TABS.find(t => t.id === id)!;
 
 const PAGE_CSS: readonly string[] = typeof __SJ_PAGE_CSS__ === 'undefined' ? [] : __SJ_PAGE_CSS__;

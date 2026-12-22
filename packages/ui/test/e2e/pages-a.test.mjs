@@ -225,43 +225,36 @@ test('考试：出错路径——教务没有考试安排、离线时仍显示�
 });
 
 // ---------------- 学业 ----------------
-async function openRecalc(page) {
-  await page.locator('.page.academic').getByRole('button', { name: '更多学业操作' }).click();
-  await page.getByRole('menuitem', { name: '请教务重新计算…' }).click();
-}
-async function startRecalc(page) {
-  await openRecalc(page);
-  await page.locator('.dialog-actions button', { hasText: '确认重新计算' }).click();
-}
-
-test('学业：课组进度可展开；重新计算在「…」菜单中二次确认 → 进度条（ui-B17）→ 完成后更新', async () => {
-  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos' });
+test('学业：正式构建展示 6 项导航与学业页，含学分总览、教务绩点与排名、课组树单科绩点与筛选，无重算菜单', async () => {
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', seed: 'student' });
   await stubHost(page);
+  await page.waitForSelector('.side-item[data-tab="academic"]');
+  const order = await page.locator('.side-item').evaluateAll(els => els.map(el => el.getAttribute('data-tab')));
+  assert.deepEqual(order, ['schedule', 'grades', 'exams', 'academic', 'notices', 'more']);
   await goDesk(page, 'academic');
   await page.waitForSelector('.ac-sum');
   assert.match(await page.locator('.ac-sum .ac-inprog').innerText(), /在修 \d+ 学分/);
-  assert.doesNotMatch(await page.locator('.ac-sum').innerText(), /在教务网站计算过了/);
-  assert.match(await page.locator('.ac-ogpa').innerText(), /教务（示例） · \d+月\d+日 \d{2}:\d{2}/);
-  assert.doesNotMatch(await page.locator('.ac-ogpa').innerText(), /口径可能不同/);
+  const ogpaText = await page.locator('.ac-ogpa').innerText();
+  assert.match(ogpaText, /GPA/);
+  assert.match(ogpaText, /GPA 专业排名/);
+  assert.match(ogpaText, /学位绩点/);
+  assert.match(ogpaText, /学位绩点排名/);
   const head = page.locator('button.ac-group-head').first();
   await head.click();
   assert.equal(await head.getAttribute('aria-expanded'), 'true');
   assert.ok(await page.locator('.ac-course').count() > 0);
-  await openRecalc(page);
-  await page.locator('.dialog-actions button', { hasText: '暂不计算' }).click();
-  assert.equal(await page.locator('.ac-job').count(), 0, '取消后不提交');
-  await startRecalc(page);
-  const bar = page.locator('.ac-job [role="progressbar"]');
-  await bar.waitFor();
-  await page.waitForFunction(() => Number(document.querySelector('.ac-job [role="progressbar"]')?.getAttribute('aria-valuenow')) > 0, null, { timeout: 15_000 });
-  await page.locator('.page.academic .banner', { hasText: '教务已重新计算' }).waitFor({ timeout: 20_000 });
-  assert.equal(await page.locator('.ac-job').count(), 0);
+  assert.match(await page.locator('.ac-course').first().innerText(), /绩点 4\.0/);
+  await page.locator('.page.academic').getByRole('button', { name: '更多学业操作' }).click();
+  assert.equal(await page.getByRole('menuitem', { name: /重新计算/ }).count(), 0, '已移除请教务重新计算菜单');
+  assert.equal(await page.getByRole('menuitem', { name: '从教务更新' }).count(), 1);
+  assert.equal(await page.getByRole('menuitem', { name: '在教务网站查看' }).count(), 1);
+  await page.keyboard.press('Escape');
   await clean(diag);
   await ctx.close();
 });
 
 test('学业（iPhone）：标题与右上角刷新/「…」按钮在同一行', async () => {
-  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios' }, VIEW.iphone);
+  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'ios', seed: 'student' }, VIEW.iphone);
   await goMobile(page, '学业');
   await page.waitForSelector('.ac-sum');
   const pos = await page.evaluate(() => {
@@ -270,50 +263,6 @@ test('学业（iPhone）：标题与右上角刷新/「…」按钮在同一行'
     return { hTop: h.top, hBottom: h.bottom, aTop: a.top, aBottom: a.bottom };
   });
   assert.ok(pos.aTop < pos.hBottom && pos.hTop < pos.aBottom, '操作按钮应与标题同行：' + JSON.stringify(pos));
-  await clean(diag);
-  await ctx.close();
-});
-
-test('学业：提交结果未知时先引导去教务核对，再次提交要二次确认；请求失败给重试', async () => {
-  {
-    const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', fake: { academic: 'unknown' } });
-    await stubHost(page);
-    await goDesk(page, 'academic');
-    await page.waitForSelector('.ac-sum');
-    await startRecalc(page);
-    const card = page.locator('.ac-job', { hasText: '提交结果未知' });
-    await card.waitFor({ timeout: 20_000 });
-    await card.getByRole('button', { name: '打开教务网站核对' }).click();
-    await page.waitForFunction(() => window.__mockHost.calls.some(c => c.op === 'open.url'));
-    await card.getByRole('button', { name: '仍要重新提交…' }).click();
-    assert.match(await page.getByRole('alertdialog').innerText(), /确认要重新提交吗/);
-    await page.keyboard.press('Escape');
-    await clean(diag);
-    await ctx.close();
-  }
-  {
-    // 教务已算完、只是刷新学业数据失败：给「从教务更新」，不给重新提交
-    const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', fake: { academic: 'refresh-fail' } });
-    await stubHost(page);
-    await goDesk(page, 'academic');
-    await page.waitForSelector('.ac-sum');
-    await startRecalc(page);
-    const b = page.locator('.page.academic .banner', { hasText: '教务已重新计算，但学业数据没有更新' });
-    await b.waitFor({ timeout: 20_000 });
-    assert.equal(await b.getByRole('button', { name: '从教务更新' }).count(), 1);
-    assert.equal(await page.getByRole('button', { name: /重新提交|重试/ }).count(), 0);
-    await clean(diag);
-    await ctx.close();
-  }
-  const { page, ctx, diag } = await open(browser, srv.url, { platform: 'macos', fake: { academic: 'fail' } });
-  await stubHost(page);
-  await goDesk(page, 'academic');
-  await page.waitForSelector('.ac-sum');
-  await startRecalc(page);
-  const card = page.locator('.page.academic .banner', { hasText: '暂时无法请求计算' });
-  await card.waitFor({ timeout: 20_000 });
-  assert.match(await card.innerText(), /没有提交成功/);
-  assert.equal(await card.getByRole('button', { name: /重试/ }).count(), 1);
   await clean(diag);
   await ctx.close();
 });

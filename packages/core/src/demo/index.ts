@@ -5,7 +5,7 @@ import { blankSaved, moduleIds } from '../state.ts';
 import type { SavedState } from '../state.ts';
 import { parseWeeks, slotFrom } from '../timetable/index.ts';
 import { addDays, localISO, mondayOf } from '../timetable/time.ts';
-import { courses, grades, exams, gpaItems, plan, groups } from './data.ts';
+import { courses, grades, exams, gpaItems, plan, groups, planCourses } from './data.ts';
 
 const notices = [
   ['demo-cs-1', 'college:cs-tzgg', '计算机科学技术学院关于开展2026年度研究生中期考核的通知', '计算机科学技术学院·通知公告', '请相关研究生按时在研究生管理信息系统提交中期考核材料。', true, true, 'list'],
@@ -37,7 +37,19 @@ export function createDemo(now: Date, prefs: Prefs): { state: SavedState; detail
     return { ...exam, status: examStatus(exam, stamp) };
   });
   state.officialGpa = { source: 'official', items: gpaItems, fetchedAt: stamp };
-  state.completion = { plan, groups, totalRequired: 165, totalEarned: 51, fetchedAt: stamp };
+  const groupNames = new Map(groups.map(g => [g.code, g]));
+  state.completion = { plan, groups, totalRequired: 160, totalEarned: 66, fetchedAt: stamp };
+  state.plan = {
+    nodes: groups,
+    courses: planCourses.map(([groupCode, code, name, credit, statusRaw, term, score, point]) => {
+      const g = groupNames.get(groupCode);
+      return {
+        code, name, credit, hours: '', nature: g?.nature ?? '', category: '', term, examType: '', dept: '',
+        group: g?.name ?? '', groupCode, substituteFrom: '', substituteTo: '', score, point, statusRaw, selected: '',
+      };
+    }),
+    fetchedAt: stamp,
+  };
   state.notices = [...details.values()].map(({ html: _html, text: _text, attachments: _attachments, images: _images, ...item }) => item);
   for (const module of moduleIds) state.sync[module] = { status: 'ok', at: stamp };
   return { state, details };

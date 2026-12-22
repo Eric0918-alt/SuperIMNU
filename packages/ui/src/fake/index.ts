@@ -37,7 +37,6 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
 /**
  * 测试/截图旋钮（只在 FakeApp 里有效）：页面加载前设置 globalThis.__SJ_FAKE__（Playwright addInitScript）。
  *   grades: N      用 N 门合成成绩替换演示成绩（长列表性能）
- *   academic: 'ok' | 'unknown' | 'fail' | 'refresh-fail'   学业重算任务的结局（默认 ok；unknown = 已提交但无法确认结果；refresh-fail = 教务算完但刷新学业数据失败）
  *   exams: 'none'  已登录但教务没有考试安排；'slash' 第 3 场考试的课程名带 /（C/C++程序设计，UI4-P2-1）
  *   adjustments: 'late'   启动时还没有调课数据（AppState.adjustments 为空），同步后才生效（UI4-P3-5）
  *   crash: 'exams'   读考试名时抛异常，页面渲染失败（错误边界，UI4-P2-3）
@@ -49,7 +48,7 @@ function gradesFrom(rows: typeof D.GRADE_ROWS): Grade[] {
  *                  mock 宿主在 ui.ready 之后派发 storageReset 事件（bridge/mock.ts）；FakeApp 与核心一样收到事件后置 AppState.storageReset，
  *                  经 host.prefs('fake_storage_reset') 持久化，notices.dismissStorageReset() 清掉
  */
-export interface FakeKnobs { grades?: number; academic?: 'ok' | 'unknown' | 'fail' | 'refresh-fail'; exams?: 'none' | 'slash'; adjustments?: 'late'; crash?: 'exams'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true; storageReset?: 'key-missing' | 'corrupt' }
+export interface FakeKnobs { grades?: number; exams?: 'none' | 'slash'; adjustments?: 'late'; crash?: 'exams'; errors?: Partial<Record<ModuleId, UserError['code']>>; persistence?: 'error' | 'pending'; init?: 'fail'; offline?: true; storageReset?: 'key-missing' | 'corrupt' }
 const knobs = (): FakeKnobs => ((globalThis as { __SJ_FAKE__?: FakeKnobs }).__SJ_FAKE__ ?? {});
 
 /** FakeApp 的极简 CSV 导入（逗号分隔、UTF-8、无引号转义）：只为前端开发看导入报告；真实解析见 packages/core/src/import。 */
@@ -114,7 +113,6 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
   const knob = knobs();
   const demoGrades = () => (knob.grades ? syntheticGrades(knob.grades) : gradesFrom(D.GRADE_ROWS));
   let imported: { name: string; grades: Grade[] } | null = null;
-  const academicJobs = new Map<string, number>();
   const syncOk = (at: string | null): Record<ModuleId, ModuleStatus> => Object.fromEntries(MODULES.map(m => [m, { status: at ? 'ok' : 'idle', at }])) as Record<ModuleId, ModuleStatus>;
   const has = seed === 'student' || seed === 'demo' || seed === 'error' || seed === 'noterm';
   const syncedAt = '2026-10-27T07:42:00';
@@ -475,30 +473,8 @@ export function createSuperJLU(host: HostBridge, opts: FakeOptions = {}): SuperJ
     rooms: B.rooms,
     notices: { ...B.notices, async dismissStorageReset() { set({ storageReset: undefined }); await host.prefs.set('fake_storage_reset', null).catch(() => {}); } },
     academic: {
-      // 与真实核心同语义：recalculate 立即返回任务号，后台"提交 → 轮询进度"；progress 为 0–100；
-      // 已提交但确认不了结果时 state=error + "尚未确认…"（UI 必须按"结果未知"处理，不能当普通失败重试）。
-      async recalculate(confirm) {
-        if (confirm !== true) throw err('parse', '请确认请求教务重新计算学业');
-        if (state.get().demo) throw err('internal', '请退出演示模式后使用这项服务');
-        await wait(latency / 3);
-        const id = 'job' + (academicJobs.size + 1);
-        academicJobs.set(id, 0);
-        return { jobId: id };
-      },
-      async job(id) {
-        await wait(latency / 3);
-        const polls = academicJobs.get(id);
-        if (polls === undefined) return { state: 'error', message: '本地没有这次重算任务' };
-        academicJobs.set(id, polls + 1);
-        const outcome = knob.academic ?? 'ok';
-        if (outcome === 'fail') return { state: 'error', message: '暂时无法请求计算，请检查登录与网络。' };
-        if (polls < 3) return { state: 'running', progress: polls * 30, message: polls ? '教务正在重新计算，请稍候。' : '正在请求教务重新计算。' };
-        if (outcome === 'unknown') return { state: 'error', progress: 60, message: '尚未确认教务计算完成。请稍后从教务更新，或到教务网站查看。' };
-        if (outcome === 'refresh-fail') return { state: 'error', progress: 100, message: '教务已重新计算。学业资料刷新中断，请从教务重新同步。' };
-        const c = state.get().completion ?? demoCompletion();
-        set({ completion: { ...c, fetchedAt: nowIso() }, sync: { ...state.get().sync, completion: { status: 'ok', at: nowIso() }, plan: { status: 'ok', at: nowIso() } } });
-        return { state: 'done', progress: 100, message: '教务已重新计算。' };
-      },
+      async recalculate() { throw new Error('本版本不支持教务重新计算'); },
+      async job() { throw new Error('本版本不支持教务重新计算'); },
     },
     campus: B.campus,
     network: B.network,

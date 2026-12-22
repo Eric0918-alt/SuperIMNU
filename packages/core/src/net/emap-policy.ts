@@ -8,9 +8,8 @@ const roomActions = new Set([
   'code/xq.do', 'code/jxl.do', 'code/jaslx.do',
 ]);
 const dictionary = /^\/jwapp\/code\/(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|5c3a6b1e-0f1d-4a7e-9b8e-jaslx000001)\.do$/i;
-export const academicRecalculate = Symbol('academic.recalculate');
 export const roomMetaGet = roomRoot + 'kxjscx.do?*json=1';
-export type EmapScope = 'rooms' | 'rooms-meta' | 'rooms-entry' | typeof academicRecalculate;
+export type EmapScope = 'rooms' | 'rooms-meta' | 'rooms-entry';
 const roomEntries = new Set(['/jwapp/sys/kxjas/*default/index.do', '/jwapp/sys/emaphome/portal/index.do']);
 
 export function requireRoomPath(url: URL): void {
@@ -34,8 +33,7 @@ export function requireEmapPermission(method: string, url: URL, scope?: EmapScop
   }
   if (url.hostname !== 'iedu.jlu.edu.cn') return;
   const path = decodeURIComponent(url.pathname).toLowerCase();
-  if (/\/bysc\.do(?:[;/]|$)/.test(path) &&
-      !(scope === academicRecalculate && method === 'POST' && url.origin === origin && path === '/jwapp/sys/xywccx/modules/xywccx/bysc.do' && !url.search)) {
+  if (/\/bysc\.do(?:[;/]|$)/.test(path)) {
     throw new ParseError('academic', '请通过学业模块确认重算请求');
   }
 }

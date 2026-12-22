@@ -72,22 +72,23 @@ export const EXAM_ROWS: [string, string, string, string, string, string][] = [
 ];
 
 export const OFFICIAL_GPA: OfficialGpa = {
-  source: '教务系统 · 学业成绩总览（示例）', fetchedAt: '2026-10-26T21:14:00',
+  source: 'official', fetchedAt: '2026-10-26T21:14:00',
   items: [
-    { key: 'PPJDCX', label: '平均学分绩点（初修）', value: '3.612' }, { key: 'PPJDZG', label: '平均学分绩点（最高）', value: '3.640' },
-    { key: 'BXKPPJD', label: '必修课平均学分绩点', value: '3.701' }, { key: 'JQPJF', label: '加权平均分', value: '87.35' },
-    { key: 'BXKHDXF', label: '必修课已获学分', value: '42' }, { key: 'XXKHDXF', label: '选修课已获学分', value: '9' },
+    { key: 'GPA', label: 'GPA', value: '3.56' },
+    { key: 'GPAZYPM', label: 'GPA 专业排名', value: '8/140' },
+    { key: 'XWJD', label: '学位绩点', value: '3.47' },
+    { key: 'XWJDPM', label: '学位绩点排名', value: '6/140' },
   ],
 };
 
 type C = CompletionGroup['courses'][number];
 const g = (code: string, name: string, required: number, earned: number, inProgress = 0, courses: C[] = [], children: CompletionGroup[] = []): CompletionGroup => ({ code, name, required, earned, inProgress, courses, children });
-const c = (code: string, name: string, credit: number, status: '已修' | '在修' | '未修' | '未通过', term?: string, score?: string): C => ({ code, name, credit, status, ...(term ? { term } : {}), ...(score ? { score } : {}) });
+const c = (code: string, name: string, credit: number, status: '已修' | '在修' | '未修' | '未通过', term?: string, score?: string, point?: string): C => ({ code, name, credit, status, ...(term ? { term } : {}), ...(score ? { score } : {}), ...(point ? { point } : {}) });
 /** 学业完成课组（状态取值与核心 jwxt/plan.ts renderCompletion 一致：已修 / 在修 / 未修 / 未通过）。 */
 export const COMPLETION_GROUPS: CompletionGroup[] = [
   g('B01', '通识教育必修课', 21, 12, 3, [
-    c('B0101', '思想道德与法治', 3, '已修', '2024-2025-1', '90'), c('B0102', '中国近现代史纲要', 3, '已修', '2025-2026-1', '85'),
-    c('B0103', '马克思主义基本原理', 3, '在修', '2026-2027-1'), c('B0104', '毛泽东思想和中国特色社会主义理论体系概论', 5, '已修', '2025-2026-2', '88'),
+    c('B0101', '思想道德与法治', 3, '已修', '2024-2025-1', '90', '4.0'), c('B0102', '中国近现代史纲要', 3, '已修', '2025-2026-1', '85', '3.5'),
+    c('B0103', '马克思主义基本原理', 3, '在修', '2026-2027-1'), c('B0104', '毛泽东思想和中国特色社会主义理论体系概论', 5, '已修', '2025-2026-2', '88', '3.5'),
     c('B0105', '形势与政策', 2, '未修'), c('B0106', '大学英语Ⅰ–Ⅳ', 5, '未修'),
   ]),
   g('B02', '通识教育选修课', 12, 3, 0, [], [

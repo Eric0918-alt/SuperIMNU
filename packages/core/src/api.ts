@@ -61,7 +61,7 @@ export interface PlanCourseDetails {
   nature?: string; category?: string; hours?: string; examType?: string; dept?: string; substituteFrom?: string; substituteTo?: string;
 }
 export interface PlanCourseView extends PlanCourseDetails {
-  code: string; name: string; credit: number; status: string; term?: string; score?: string; group: string; groupCode: string;
+  code: string; name: string; credit: number; status: string; term?: string; score?: string; point?: string; group: string; groupCode: string;
 }
 export interface PlanCourseQuery { status?: string; term?: string; nature?: string; group?: string; }
 export interface CompletionGroup { code: string; name: string; required: number; earned: number; inProgress: number; courses: Omit<PlanCourseView, 'group' | 'groupCode'>[]; children: CompletionGroup[]; }

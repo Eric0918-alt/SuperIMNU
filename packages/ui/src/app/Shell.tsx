@@ -1,10 +1,10 @@
 // 应用外壳：平台自适应导航（底部 tab / 侧边栏）、按 tab 保留 DOM 的页面容器、子页栈、全局横幅、浮层与提示。
 import { useEffect, useState } from 'preact/hooks';
 import { nav, goTab, pop, dispatch } from './nav.ts';
-import { TABS, loadTab, type PageModule } from './tabs.tsx';
+import { TABS, tabDef, loadTab, type PageModule } from './tabs.tsx';
 import { navMode, sidebarCompact, state, ctx, platform } from './context.ts';
 import { scheme } from './theme.ts';
-import { SHORTCUT_ORDER, runCommand } from './keys.ts';
+import { runCommand } from './keys.ts';
 import { lastSuccess, type OkMemo } from './syncResult.ts';
 import { lookupRoute, type Route, type TabId } from './router.ts';
 import { hm } from './time.ts';
@@ -51,7 +51,7 @@ function TabView({ id, active, stack }: { id: TabId; active: boolean; stack: Rou
   const [mod, setMod] = useState<PageModule | null>(() => { const m = loadTab(id); return m instanceof Promise ? null : m; });
   const [err, setErr] = useState<unknown>(null);
   useEffect(() => { if (!mod) Promise.resolve(loadTab(id)).then(setMod, setErr); }, [id]);
-  const label = TABS.find(t => t.id === id)!.label;
+  const label = tabDef(id).label;
   // UI4-P2-3：栈里有本页不认识的子路由（外部深链、将来别的 push 来源）→ 回落到这个 tab 的首页。只在提交后清栈，不在渲染中派发。
   const known = !mod || stack.every(r => lookupRoute(mod.routes, r.name) !== undefined);
   useEffect(() => { if (!known) dispatch({ type: 'root', tab: id }); }, [known, id]);
@@ -128,13 +128,18 @@ const openSaveDetail = () => { openSheet({ title: '修改未保存', label: '修
 
 export function Shell() {
   const n = nav.value, mode = navMode.value, st = state.value;
+  const visibleTabs = TABS.value;
+  const tabVisible = visibleTabs.some(t => t.id === n.tab);
+  useEffect(() => {
+    if (!tabVisible) goTab('schedule');
+  }, [tabVisible]);
   const mod = isMac() ? '⌘' : 'Ctrl+';
   const toItem = (id: TabId): NavItem => {
-    const t = TABS.find(x => x.id === id)!;
-    const i = SHORTCUT_ORDER.indexOf(id);
+    const t = tabDef(id);
+    const i = visibleTabs.findIndex(x => x.id === id);
     return { id, label: t.label, icon: t.icon, ...(i >= 0 ? { shortcut: mod + (i + 1) } : {}), ...(id === 'notices' ? { badge: st.notices.some(x => !x.read && x.matched.length > 0), badgeLabel: '有新通知' } : {}) };
   };
-  const mobileTabs = TABS.filter(t => t.mobile === 'tab').map(t => toItem(t.id));
+  const mobileTabs = visibleTabs.filter(t => t.mobile === 'tab').map(t => toItem(t.id));
   // 移动端"考试/学业"挂在"更多"下：当前 tab 不在底栏时高亮"更多"
   const activeMobile = mobileTabs.some(t => t.id === n.tab) ? n.tab : 'more';
   return (
@@ -142,7 +147,7 @@ export function Shell() {
       <div id="shell" class={'shell nav-' + mode}>
         {mode === 'sidebar' && (
           <Sidebar compact={sidebarCompact.value} active={n.tab} onSelect={id => goTab(id as TabId)}
-            items={TABS.filter(t => t.id !== 'more').map(t => toItem(t.id))} footerItems={[toItem('more')]} footer={<SyncFoot />} />
+            items={visibleTabs.filter(t => t.id !== 'more').map(t => toItem(t.id))} footerItems={[toItem('more')]} footer={<SyncFoot />} />
         )}
         <main class="main" id="main">
           {!st.network.online && <div class="offline-pill t-footnote" role="status"><svg class="icon sm" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-wifi-off" /></svg>离线 · 显示的是本机数据</div>}
@@ -154,7 +159,7 @@ export function Shell() {
           )}
           {/* 顶部提示胶囊依次排开（离线 → 未保存 → 演示），不互相盖住；桌面上演示胶囊在右下角，不参与排队 */}
           {st.demo && <div class={'demo-pill t-caption' + pillRow((st.network.online ? 0 : 1) + (st.persistence?.state === 'error' ? 1 : 0))} role="status">演示数据</div>}
-          {n.visited.map(id => <TabView key={id} id={id} active={id === n.tab} stack={n.stacks[id]} />)}
+          {n.visited.filter(id => visibleTabs.some(t => t.id === id)).map(id => <TabView key={id} id={id} active={id === n.tab} stack={n.stacks[id]} />)}
         </main>
         {mode === 'tabs' && <TabBar items={mobileTabs} active={activeMobile} onSelect={id => goTab(id as TabId)} />}
       </div>

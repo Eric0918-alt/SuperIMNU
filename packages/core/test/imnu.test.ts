@@ -388,6 +388,46 @@ describe('IMNU jwxt adapter', () => {
           if (req.url.includes('/admin/xsd/kwglXsdKscx/ajaxXsksList')) {
             return jsonReply(req.url, { ret: 0, results: [] });
           }
+          if (req.url.includes('/admin/xsd/xskp?fasz=')) {
+            return {
+              status: 200,
+              headers: [['content-type', 'text/html; charset=utf-8']],
+              body: Buffer.from('<input type="hidden" id="xhid" value="X1">', 'utf8').toString('base64'),
+              url: req.url,
+            };
+          }
+          if (req.url.includes('/admin/xsd/xskp/xskp')) {
+            return jsonReply(req.url, {
+              ret: 0,
+              data: { sznj: '2024', skyx: '计算机科学技术学院', zymc: '软件工程', bjmc: '24软工1班' },
+            });
+          }
+          if (req.url.includes('/admin/xsd/xskp/xyqk')) {
+            return jsonReply(req.url, {
+              ret: 0,
+              data: { gpa: 3.2, gpazypm: '10/100', xwjd: '3.15', xwjdpm: '9/100', hdzxf: 6, yxzxf: '6.00/165.00' },
+            });
+          }
+          if (req.url.includes('/admin/xsd/xskp/xyjc')) {
+            return jsonReply(req.url, {
+              ret: 0,
+              data: [
+                {
+                  nodeId: 'g-zybx',
+                  nodeName: '专业必修',
+                  leafNode: true,
+                  kcxz: '专业必修',
+                  yqzdxf: '43.0',
+                  hdxf: 6,
+                  children: [],
+                  kcList: [
+                    { kcbh: '1919110', kcmc: '数据结构', xf: '4.00', kcxz: '专业必修', zhcj: '83', cjxnxq: '2024-2025-1', wczt: '已修' },
+                    { kcbh: '1919112', kcmc: '程序设计实践', xf: '2.00', kcxz: '专业必修', zhcj: '合格', cjxnxq: '2024-2025-1', wczt: '已修' },
+                  ],
+                },
+              ],
+            });
+          }
           if (req.url === 'https://cs.imnu.edu.cn/tzgg.htm') {
             return {
               status: 200,
@@ -481,6 +521,14 @@ describe('IMNU jwxt adapter', () => {
     assert.equal(autoTotals.rule, 'imnu-cs');
     // (4 * 3.3 + 2 * 3.0) / 6 = 19.2 / 6 = 3.2
     assert.equal(autoTotals.gpa, 3.2);
+    assert.equal(app.state.get().completion?.totalEarned, 6);
+    assert.equal(app.state.get().completion?.totalRequired, 165);
+    assert.equal(app.state.get().completion?.plan, '2024级 软件工程培养方案');
+    assert.equal(app.state.get().completion?.groups[0]?.courses.length, 2);
+    assert.deepEqual(
+      app.state.get().officialGpa?.items.map(i => [i.label, i.value]),
+      [['GPA', '3.2'], ['GPA 专业排名', '10/100'], ['学位绩点', '3.15'], ['学位绩点排名', '9/100']],
+    );
 
     await app.auth.logout();
     assert.equal(app.state.get().account, null);

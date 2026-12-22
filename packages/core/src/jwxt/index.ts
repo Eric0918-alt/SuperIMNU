@@ -147,7 +147,6 @@ export function applyTermSync(record: SavedState, term: TermSelection | { error:
 }
 
 import { IEDU_ORIGIN, PORTAL } from '../net/sites.ts';
-import { fallbackOfficialGpa } from './official.ts';
 import {
   parseImnuCalendarAndPeriods,
   parseImnuExamRows,
@@ -157,6 +156,7 @@ import {
   parseImnuStudentProfile,
   type ImnuStudentProfile,
 } from './imnu.ts';
+import { IMNU_ACADEMIC, parseImnuCompletion, parseImnuOfficialGpa, parseImnuPlan, parseImnuXhid } from './imnu-academic.ts';
 
 export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: Clock, cached: { term?: string; requestedTerm?: string; grades?: Grade[]; studentId?: string; shareTerm?: (fetch: () => Promise<TermSelection>) => Promise<TermSelection> } = {}) {
   const calls: Partial<Record<ModuleId, number>> = {};
@@ -295,6 +295,43 @@ export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: 
     return parseImnuExamRows(res, xnxq, now());
   }
 
+  let xhidValue = '';
+  let xhidRequest: Promise<string> | undefined;
+  function loadXhid(owner: ModuleId): Promise<string> {
+    if (xhidValue) return Promise.resolve(xhidValue);
+    return xhidRequest ??= (async () => {
+      calls[owner] = (calls[owner] ?? 0) + 1;
+      const htmlRes = await client.request('GET', IEDU_ORIGIN + IMNU_ACADEMIC.entry, {
+        headers: { Accept: 'text/html,*/*;q=0.8', Referer: PORTAL },
+        site: 'jwxt',
+      });
+      const id = parseImnuXhid(htmlRes.text());
+      if (!id) throw new ParseError(owner, '未能从教务学业进程页获取学生标识（xhid）');
+      xhidValue = id;
+      return id;
+    })().catch(error => {
+      xhidRequest = undefined;
+      throw error;
+    });
+  }
+
+  let academicRequest: Promise<{ summary: unknown; tree: unknown }> | undefined;
+  function loadAcademic(owner: ModuleId): Promise<{ summary: unknown; tree: unknown }> {
+    return academicRequest ??= (async () => {
+      const xhid = await loadXhid(owner);
+      const [summary, tree, profileRes] = await Promise.all([
+        getJson<unknown>(owner, IMNU_ACADEMIC.summary(xhid)),
+        getJson<unknown>(owner, IMNU_ACADEMIC.tree(xhid)),
+        getJson<unknown>(owner, IMNU_ACADEMIC.profile(xhid)).catch(() => null),
+      ]);
+      if (profileRes) mergeStudent(parseImnuStudentProfile(profileRes));
+      return { summary, tree };
+    })().catch(error => {
+      academicRequest = undefined;
+      throw error;
+    });
+  }
+
   const fetch: { [K in JwxtModule]: () => Promise<JwxtResult[K]> } = {
     async schedule() {
       const { value: xnxq } = await term('schedule');
@@ -309,6 +346,7 @@ export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: 
       const { xhid, xqdm, studentName } = parseImnuScheduleHtmlParams(html);
       if (studentName) mergeStudent({ name: studentName });
       if (!xhid) throw new ParseError('schedule', '未能从教务课表页获取学生标识（xhid）');
+      xhidValue = xhid;
       const data = await getJson<unknown>(
         'schedule',
         `/admin/xsd/pkgl/xskb/sdpkkbList?xnxq=${encodeURIComponent(xnxq)}&xhid=${encodeURIComponent(xhid)}&xqdm=${encodeURIComponent(xqdm)}&zdzc=&zxzc=&xskbxslx=0`,
@@ -331,14 +369,16 @@ export function createJwxtBatch(client: SchoolClient, _persist: Persist, clock: 
       return periods;
     },
     async officialGpa() {
-      const list = await grades();
-      return fallbackOfficialGpa(list, now()) ?? { source: 'official', items: [], fetchedAt: now() };
+      const { summary } = await loadAcademic('officialGpa');
+      return parseImnuOfficialGpa(summary, now());
     },
     async completion() {
-      return { plan: '', totalRequired: 0, totalEarned: 0, groups: [], fetchedAt: now() };
+      const { summary, tree } = await loadAcademic('completion');
+      return parseImnuCompletion(summary, tree, now(), student);
     },
     async plan() {
-      return { courses: [], nodes: [], fetchedAt: now() };
+      const { tree } = await loadAcademic('plan');
+      return parseImnuPlan(tree, now());
     },
     async adjustments() {
       const { value: xnxq } = await term('adjustments');

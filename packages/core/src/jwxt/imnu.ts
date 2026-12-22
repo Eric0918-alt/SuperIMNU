@@ -78,7 +78,7 @@ function parseProfileObject(obj: Record<string, unknown>): ImnuStudentProfile {
   const src = nested ? { ...obj, ...nested } : obj;
   const studentId = cleanProfileValue(src.xh ?? src.xsxh ?? src.currentUserName);
   const name = cleanProfileValue(src.xm ?? src.xsxm ?? src.realname);
-  const college = cleanProfileValue(src.yxmc ?? src.xymc ?? src.ssyxmc ?? src.xy ?? src.dwmc);
+  const college = cleanProfileValue(src.yxmc ?? src.xymc ?? src.ssyxmc ?? src.skyx ?? src.xy ?? src.dwmc);
   const major = cleanProfileValue(src.zymc ?? src.zyfxmc ?? src.zy);
   const cohort = parseCohortYear(src.sznj ?? src.nj ?? src.rxnj ?? src.njmc);
   const className = cleanProfileValue(src.bjmc ?? src.xzb ?? src.bj);

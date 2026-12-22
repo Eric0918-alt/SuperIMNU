@@ -1,8 +1,13 @@
 import { flatMap } from '../compat.ts';
 import type { Completion, CompletionGroup, Grade, PlanCourseQuery, PlanCourseView } from '../api.ts';
 import type { TimetableSlot } from '../timetable/index.ts';
-import { resolvePlanCourses } from './plan-matching.ts';
+import { rawPlanCourses, resolvePlanCourses } from './plan-matching.ts';
 import type { CompletionData, PlanData, PlanNode } from './plan.ts';
+
+export interface RenderCompletionOptions {
+  mode?: 'raw' | 'merged';
+  includeScheduleOnly?: boolean;
+}
 
 export function mergePlanNodes(tree: PlanNode[], completion: PlanNode[]): PlanNode[] {
   const known = new Map<string, PlanNode>();
@@ -10,19 +15,25 @@ export function mergePlanNodes(tree: PlanNode[], completion: PlanNode[]): PlanNo
   for (const node of completion) {
     const existing = known.get(node.code);
     known.set(node.code, existing ? {
-      ...existing, required: existing.required ?? node.required, earned: node.earned || existing.earned, parent: existing.parent || node.parent,
+      ...existing,
+      required: existing.required ?? node.required,
+      earned: node.earned || existing.earned,
+      inProgress: node.inProgress ?? existing.inProgress,
+      parent: existing.parent || node.parent,
     } : node);
   }
   return [...known.values()];
 }
 
 export function renderCompletion(meta: CompletionData | null, plan: PlanData | null, grades: Grade[],
-  slots: TimetableSlot[], includeScheduleOnly = true): Completion | null {
+  slots: TimetableSlot[], opts: boolean | RenderCompletionOptions = {}): Completion | null {
   if (!meta && !plan) return null;
+  const mode = typeof opts === 'boolean' ? 'raw' : (opts.mode ?? 'raw');
+  const includeScheduleOnly = typeof opts === 'boolean' ? opts : (opts.includeScheduleOnly ?? mode === 'merged');
   const nodes = mergePlanNodes(plan?.nodes ?? [], meta?.groups ?? []);
-  const courses = plan ? resolvePlanCourses(plan.courses, grades, slots) : [];
-  const { roots, extras } = renderPlanGroups(nodes, courses);
-  if (plan && includeScheduleOnly) {
+  const courses = plan ? (mode === 'merged' ? resolvePlanCourses(plan.courses, grades, slots) : rawPlanCourses(plan.courses)) : [];
+  const { roots, extras } = renderPlanGroups(nodes, courses, mode);
+  if (mode === 'merged' && plan && includeScheduleOnly) {
     const names = new Set(plan.courses.map(course => course.name));
     const codes = new Set(plan.courses.map(course => course.code));
     for (const slot of slots) {
@@ -38,10 +49,10 @@ export function renderCompletion(meta: CompletionData | null, plan: PlanData | n
     groups: roots, fetchedAt: meta?.fetchedAt ?? plan!.fetchedAt };
 }
 
-export function renderPlanGroups(nodes: PlanNode[], courses: ReturnType<typeof resolvePlanCourses>) {
+export function renderPlanGroups(nodes: PlanNode[], courses: ReturnType<typeof resolvePlanCourses>, mode: 'raw' | 'merged' = 'raw') {
   const groups = new Map<string, CompletionGroup>();
   for (const node of nodes) groups.set(node.code, {
-    code: node.code, name: node.name, required: node.required ?? 0, earned: node.earned ?? 0, inProgress: 0, children: [], courses: [],
+    code: node.code, name: node.name, required: node.required ?? 0, earned: node.earned ?? 0, inProgress: node.inProgress ?? 0, children: [], courses: [],
   });
   const groupsByName = new Map<string, CompletionGroup | null>();
   for (const group of groups.values()) groupsByName.set(group.name, groupsByName.has(group.name) ? null : group);
@@ -58,28 +69,30 @@ export function renderPlanGroups(nodes: PlanNode[], courses: ReturnType<typeof r
     } else roots.push(group);
   }
   const extras: CompletionGroup = { code: 'unmatched', name: '其他课程', required: 0, earned: 0, inProgress: 0, courses: [], children: [] };
-  for (const { course, score, term, status } of courses) {
+  for (const { course, score, point, term, status } of courses) {
     const group = groups.get(course.groupCode) ?? groupsByName.get(course.group) ?? extras;
     group.courses.push({ code: course.code, name: course.name, credit: course.credit, status,
-      score: score || undefined, term: term || undefined,
+      score: score || undefined, point: point || undefined, term: term || undefined,
       nature: course.nature, category: course.category, hours: course.hours, examType: course.examType,
       dept: course.dept, substituteFrom: course.substituteFrom, substituteTo: course.substituteTo });
   }
-  function roll(group: CompletionGroup): number {
-    let done = 0;
-    for (const child of group.children) {
-      done += roll(child);
-      group.inProgress += child.inProgress;
+  if (mode === 'merged') {
+    function roll(group: CompletionGroup): number {
+      let done = 0;
+      for (const child of group.children) {
+        done += roll(child);
+        group.inProgress += child.inProgress;
+      }
+      for (const course of group.courses) {
+        if (course.status === '已修') done += course.credit;
+        if (course.status === '在修') group.inProgress += course.credit;
+      }
+      group.earned = Math.max(group.earned, Math.round(done * 100) / 100);
+      return done;
     }
-    for (const course of group.courses) {
-      if (course.status === '已修') done += course.credit;
-      if (course.status === '在修') group.inProgress += course.credit;
-    }
-    group.earned = Math.max(group.earned, Math.round(done * 100) / 100);
-    return done;
+    for (const group of roots) roll(group);
+    roll(extras);
   }
-  for (const group of roots) roll(group);
-  roll(extras);
   return { roots, extras, groups };
 }
 

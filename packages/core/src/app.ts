@@ -21,8 +21,7 @@ import { canonicalSavedNotices, noticeCache } from './notices/subscriptions.ts';
 import type { createNoticesModule, NoticeReduction, NoticeRefreshResult } from './notices/index.ts';
 import type { createRoomsModule } from './rooms/index.ts';
 import { ROOM_META_KEY } from './rooms/meta-key.ts';
-import type { createAcademicModule } from './academic/index.ts';
-import type { AcademicSession } from './academic/index.ts';
+import { ACADEMIC_READY } from './academic/ready.ts';
 import { createCampusModule } from './campus/index.ts';
 import type { createNetworkModule } from './network/index.ts';
 import type { createUpdateModule } from './update/index.ts';
@@ -61,7 +60,6 @@ export interface ModuleContext {
   browserVpnUrl(url: string): string;
   setRoute(route: Route): Promise<void>;
   sessionEpoch(): number;
-  onCalculated(session: AcademicSession): Promise<string | void>;
 }
 type NoticesApi = Omit<SuperJLU['notices'], 'refresh'> & {
   refresh(opts?: { more?: boolean; channel?: NoticeSource }): Promise<NoticeRefreshResult>;
@@ -105,15 +103,19 @@ export type CoreApp = Omit<GradeApp, 'state' | 'notices'> & {
 };
 
 const termModules = ['schedule', 'calendar', 'adjustments', 'exams'] as const;
+const academicModules = new Set<ModuleId>(['completion', 'plan']);
 const legacyMigrationDone = 'legacy_migration_done';
 // A preference per account makes concurrent forgets additive with the frozen prefs API.
 const legacyForgottenKey = (username: string) => 'legacy_forgotten_' + hashText(username) + '_' + hashText([...username].reverse().join(''));
 type TermModule = typeof termModules[number];
 const isTermModule = (module: ModuleId): module is TermModule => termModules.some(id => id === module);
+const isActiveSharedModule = (module: ModuleId): module is Exclude<ModuleId, TermModule> =>
+  !isTermModule(module) && (ACADEMIC_READY || !academicModules.has(module));
 
 const idleStep = { step: 'idle' } as const;
 const zeroStats = () => ({ requests: 0, totalMs: 0 });
 const pendingFeature = async (): Promise<never> => { throw new Error('本版本尚未装配此模块'); };
+const unsupportedAcademic = async (): Promise<never> => { throw new Error('本版本不支持教务重新计算'); };
 function errorFor(error: unknown): UserError {
   if (error instanceof SessionExpiredError) return { code: 'session-expired', message: error.message };
   if (error instanceof ParseError) return { code: 'parse', message: error.message };
@@ -159,11 +161,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         module ??= import('./update/index.ts').then(m => m.createUpdateModule(context));
         return (await module).check();
       } };
-    },
-    createAcademicModule(context) {
-      let module: Promise<ReturnType<typeof createAcademicModule>> | undefined;
-      const load = () => module ??= import('./academic/index.ts').then(m => m.createAcademicModule(context));
-      return { recalculate: async confirm => (await load()).recalculate(confirm), job: async id => (await load()).job(id) };
     },
     ...(readOnly ? undefined : options.dependencies),
   };
@@ -327,7 +324,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
   function restoreView(changes: Partial<AppState> = {}) {
     const record = source();
     patch({ ...scheduleState(record), ...gradesState(record), demo: !!demo, account: record.account, prefs: record.prefs,
-      exams: visibleExams(record), officialGpa: record.officialGpa, completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots),
+      exams: visibleExams(record), officialGpa: record.officialGpa, completion: renderCompletion(record.completion, record.plan, record.schoolGrades, record.schoolSlots, { mode: 'raw' }),
       notices: record.notices, subscriptions: record.subscriptions, sync: demo ? record.sync : visibleSync(record),
       legacyLoginNeedsConfirmation: !demo && (record.account ? hasLegacySchedule(profiles.get(null)) : record.migration?.requiresLogin) || undefined,
       storageReset, ...changes });
@@ -473,17 +470,6 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     browserVpnUrl: encodeVpnUrl,
     setRoute: route => setSetting('route', route),
     sessionEpoch: () => epoch,
-    async onCalculated(session) {
-      const studentId = saved.account?.studentId;
-      if (session.epoch !== epoch || studentId && studentId !== session.studentId) {
-        throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
-      }
-      const batch = await newBatch();
-      if (session.epoch !== epoch) throw new SessionExpiredError('jwxt', '账号或连接方式已切换');
-      const [completion, plan] = await Promise.all([startModule('completion', batch), startModule('plan', batch)]);
-      const failed = [completion.status !== 'ok' ? '学业进度' : '', plan.status !== 'ok' ? '培养方案' : ''].filter(Boolean);
-      return failed.length ? failed.join('、') + '刷新失败，请从教务重新同步。' : undefined;
-    },
   };
   type RoomsAssembly = ReturnType<NonNullable<CoreDependencies['createRoomsModule']>>;
   let roomScope: Promise<RoomsAssembly> | undefined;
@@ -767,7 +753,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         if (revision !== epoch) return staleSync(moduleIds);
         const [archived, shared] = await Promise.all([
           archiveTerm(opts.term, termModules, batch),
-          Promise.all(moduleIds.filter(key => !isTermModule(key)).map(async key => [key, await startModule(key, batch)] as const)),
+          Promise.all(moduleIds.filter(isActiveSharedModule).map(async key => [key, await startModule(key, batch)] as const)),
         ]);
         return { ...archived, ...fromEntries(shared) };
       }
@@ -777,7 +763,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
         const batch = await created;
         if (revision !== epoch) return staleSync(moduleIds);
         const result = await settleAll([startTermModules(termModules, batch),
-          ...moduleIds.filter(module => !isTermModule(module)).map(module => startModule(module, batch))]);
+          ...moduleIds.filter(isActiveSharedModule).map(module => startModule(module, batch))]);
         const failure = result.find(item => item.status === 'rejected');
         if (failure) throw failure.reason;
         if (revision === epoch) {
@@ -792,6 +778,7 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     async module(module, opts) {
       await init();
       if (demo) return demo.state.sync[module];
+      if (!ACADEMIC_READY && academicModules.has(module)) return { status: 'idle', at: null };
       const revision = epoch;
       if (isTermModule(module) && opts?.term) {
         const requested = module === 'schedule' && saved.prefs.applyAdjustments ? ['schedule', 'adjustments'] as const : [module];
@@ -1520,11 +1507,11 @@ function assembleApp(host: HostBridge, options: CoreOptions, getDemo?: () => Ret
     },
     plan: { courses(query) {
       const { completion, plan, schoolGrades, schoolSlots } = source();
-      return selectPlanCourses(renderCompletion(completion, plan, schoolGrades, schoolSlots, false)?.groups ?? [], query);
+      return selectPlanCourses(renderCompletion(completion, plan, schoolGrades, schoolSlots, { mode: 'raw', includeScheduleOnly: false })?.groups ?? [], query);
     } },
     academic: {
-      recalculate: confirm => live(modules.academic && (() => modules.academic!.recalculate(confirm))),
-      job: id => live(modules.academic && (() => modules.academic!.job(id))),
+      recalculate: confirm => modules.academic ? live(() => modules.academic!.recalculate(confirm)) : unsupportedAcademic(),
+      job: id => modules.academic ? live(() => modules.academic!.job(id)) : unsupportedAcademic(),
     },
     campus: {
       links: () => modules.campus?.links() ?? [],

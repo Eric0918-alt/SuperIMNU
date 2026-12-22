@@ -9,3 +9,4 @@ export async function importGrades(name: string, data: Uint8Array) {
 }
 export { examStatus } from './jwxt/exam-status.ts';
 export { weekOf, currentWeek, sessionsForWeek, sessionsForDay } from './timetable/index.ts';
+export { ACADEMIC_READY } from './academic/ready.ts';

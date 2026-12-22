@@ -10,7 +10,7 @@ import { textSize, setTextSize } from '../../app/fontScale.ts';
 import { TEXT_SIZES } from '../../app/textScale.ts';
 import { toast } from '../../app/toast.ts';
 import { icsSkippedNote } from '../../app/files.ts';
-import type { PageProps } from '../../app/tabs.tsx';
+import { isAcademicVisible, type PageProps } from '../../app/tabs.tsx';
 import { PageHeader, ListGroup, ListRow, Segmented, Switch, Card, BrandMark, Button, Banner, Badge, EmptyState, Skeleton, Spinner, Icon, openSheet, openMenu } from '../../components/index.ts';
 import { adoptCss } from '../login/css.ts';
 import { classify } from '../login/errors.ts';
@@ -327,7 +327,7 @@ function MorePage(_: PageProps) {
       {mobile && (
         <ListGroup header="学习">
           <ExamsRow />
-          <ListRow icon="academic" title="学业" chevron onClick={() => goTab('academic')} />
+          {isAcademicVisible() && <ListRow icon="academic" title="学业" chevron onClick={() => goTab('academic')} />}
         </ListGroup>
       )}
       <CampusGroup />

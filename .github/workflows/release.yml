@@ -42,6 +42,8 @@ jobs:
           npm test -w @superjlu/design
           node --test \
             packages/core/test/imnu.test.ts \
+            packages/core/test/imnu-academic.test.ts \
+            packages/ui/test/unit/academic.test.ts \
             packages/ui/test/unit/grades.test.ts \
             packages/core/test/notices/imnu-history.test.ts \
             packages/ui/test/unit/notices-logic.test.ts

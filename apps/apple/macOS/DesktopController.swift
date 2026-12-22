@@ -214,7 +214,7 @@ final class DesktopController: NSObject, HostUI, NSWindowDelegate {
         ] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
 
         let tabs = submenu("导航")
-        let pages = [("课表", "schedule"), ("成绩", "grades"), ("考试", "exams"), ("通知", "notices"), ("更多", "more")]
+        let pages = [("课表", "schedule"), ("成绩", "grades"), ("考试", "exams"), ("学业", "academic"), ("通知", "notices"), ("更多", "more")]
         for (index, page) in pages.enumerated() {
             tabs.addItem(commandItem(page.0, command: "open-tab:" + page.1, key: String(index + 1)))
         }

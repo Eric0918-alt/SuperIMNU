@@ -5,10 +5,10 @@ type NamedCourse = Pick<Grade, 'name' | 'code'>;
 type PlanGrade = NamedCourse & Pick<Grade, 'credit' | 'scoreText' | 'term'>;
 
 export function displayedPlanStatus(raw: string) {
-  if (/在修|修读中|正在修读/.test(raw)) return '在修';
+  if (/在修|修读中|正在修读|已选课|重修中/.test(raw)) return '在修';
   if (/未通过|不通过|不及格|未合格|不合格/.test(raw)) return '未通过';
   if (/未修|未完成/.test(raw)) return '未修';
-  if (/已修|已完成/.test(raw) || /^(是|完成|合格)$/.test(raw) || raw.includes('通过') && !raw.includes('未')) return '已修';
+  if (/已修|已完成|课程替换/.test(raw) || /^(是|完成|合格)$/.test(raw) || raw.includes('通过') && !raw.includes('未')) return '已修';
 }
 
 function courseStatus(course: PlanCourse, score: string, scheduled: boolean): string {
@@ -38,6 +38,16 @@ function byName<T extends NamedCourse>(courses: T[]) {
   return names;
 }
 
+export function rawPlanCourses(courses: PlanCourse[]) {
+  return courses.map(course => ({
+    course,
+    score: course.score || '',
+    point: course.point || '',
+    term: course.term || '',
+    status: displayedPlanStatus(course.statusRaw) ?? '',
+  }));
+}
+
 export function resolvePlanCourses(courses: PlanCourse[], grades: PlanGrade[], slots: NamedCourse[]) {
   const planByName = byName(courses);
   const gradesByName = byName(grades.filter(grade => grade.credit > 0 && grade.scoreText));
@@ -56,6 +66,6 @@ export function resolvePlanCourses(courses: PlanCourse[], grades: PlanGrade[], s
     }
     const scheduled = !!selected && (selected.codes.has(course.code) || planCodes.size < 2 && selected.codes.size < 2);
     const score = course.score || grade?.scoreText || '';
-    return { course, score, term: course.term || grade?.term || '', status: courseStatus(course, score, scheduled) };
+    return { course, score, point: course.point || '', term: course.term || grade?.term || '', status: courseStatus(course, score, scheduled) };
   });
 }

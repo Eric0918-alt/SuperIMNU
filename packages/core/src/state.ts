@@ -219,7 +219,17 @@ export function normalizeSaved(record: SavedState, at: string): SavedState {
     gpaRule: migratedRule,
     noticeChannels: normalizeNoticeChannels(record.prefs?.noticeChannels),
   };
-  return { ...blankSaved(), ...rest, term, termSyncedAt, prefs,
+  const emptyCompletion = !!record.completion && !record.completion.plan && !record.completion.groups.length && !record.completion.totalRequired && !record.completion.totalEarned;
+  const emptyPlan = !!record.plan && !record.plan.courses.length && !record.plan.nodes.length;
+  const legacyFallbackGpa = record.officialGpa?.source === 'grades_jw_point';
+  if (emptyCompletion) sync.completion = { status: 'idle', at: null };
+  if (emptyPlan) sync.plan = { status: 'idle', at: null };
+  if (legacyFallbackGpa) sync.officialGpa = { status: 'idle', at: null };
+  return { ...blankSaved(), ...rest,
+    completion: emptyCompletion ? null : record.completion ?? null,
+    plan: emptyPlan ? null : record.plan ?? null,
+    officialGpa: legacyFallbackGpa ? null : record.officialGpa ?? null,
+    term, termSyncedAt, prefs,
     termStarts: { ...(termStart ? { [term]: termStart } : {}), ...record.termStarts }, sync,
     // F-3：已持久化的个人课表修改与撤销快照在加载时清洗，备份导出与撤销都读取清洗后的记录
     overlay: cleanSavedOverlay(record.overlay ?? blankSaved().overlay),
