@@ -2,9 +2,10 @@
 
 ## macOS 安装与签名（避免丢失钥匙串加密数据）
 
-- 本机已在登录钥匙串中配置固定自签代码签名证书 **`SuperIMNU Local Sign`**。
-- 构建并安装到 `/Applications/SuperIMNU.app` 时，**务必运行 `./apps/apple/scripts/install-macos.sh --open`**（或显式使用 `codesign --force --deep --sign "SuperIMNU Local Sign"`）。
-- **禁止**在本机存在 `SuperIMNU Local Sign` 时使用 `codesign --sign -`（ad-hoc 签名），否则每次重编都会改变二进制 CDHash，导致 macOS 钥匙串拒绝读取 `io.github.ericlv.superimnu` 主密钥。
+- 本机已配置带固定 `TeamIdentifier` 的 **`Apple Development`** 证书（以及备用自签证书 `SuperIMNU Local Sign`）。
+- 构建并安装到 `/Applications/SuperIMNU.app` 时，**务必运行 `./apps/apple/scripts/install-macos.sh --open`**。脚本会按 `SUPERIMNU_SIGN_IDENTITY` → 有效的 `Apple Development` 证书 → `SuperIMNU Local Sign` → ad-hoc `-` 的顺序自动选择签名身份。
+- **禁止**在存在有效 `Apple Development` 证书时退回自签证书或 `codesign --sign -`（ad-hoc 签名）：二者均无 `TeamIdentifier`，macOS `login.keychain-db` 的分区 ACL（`partition_id`）都会回退到按二进制 CDHash 匹配；又因 `SecureStore.swift` 读取主密钥时禁用了交互弹窗（`Keychain.withoutInteraction`），重编后二进制 CDHash 变化会直接导致钥匙串拒绝读取 `io.github.ericlv.superimnu` 主密钥并启动失败。
+- 如 `Apple Development` 证书未出现在 `security find-identity -v -p codesigning` 有效列表中（例如缺少 WWDR G3 中间证书），需先将 Apple WWDR G3 中间证书（`http://certs.apple.com/wwdrg3.der`）导入登录钥匙串。
 
 ## 计划文档归档
 

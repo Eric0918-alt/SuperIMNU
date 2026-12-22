@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # 本机编译、签名并覆盖安装到 /Applications/SuperIMNU.app。
-# 优先使用固定的本地代码签名证书（保留 macOS 钥匙串授权与本地加密数据），找不到时再回退 ad-hoc 签名。
+# 优先使用带固定 TeamIdentifier 的 Apple Development 证书（钥匙串 partition_id 按 teamid: 校验，重编不失效），
+# 找不到时回退到固定自签证书 SuperIMNU Local Sign，最后才回退 ad-hoc 签名。
 apple="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 derived="$apple/build"
 app="$derived/Build/Products/Release/SuperIMNU.app"
@@ -12,7 +13,11 @@ open_after=false
 
 identity="${SUPERIMNU_SIGN_IDENTITY:-}"
 if [[ -z "$identity" ]]; then
-  if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"SuperIMNU Local Sign"'; then
+  identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  dev_identity="$(printf '%s\n' "$identities" | awk '/"Apple Development: / { print $2; exit }')"
+  if [[ -n "$dev_identity" ]]; then
+    identity="$dev_identity"
+  elif printf '%s\n' "$identities" | grep -Fq '"SuperIMNU Local Sign"'; then
     identity="SuperIMNU Local Sign"
   else
     identity="-"
